@@ -16,5 +16,5 @@ done
 git -C "$kit/DSperate" cat-file -e '6e87946d10732cd6d56b6399bdf4d53029086b42^{commit}'
 "$here/boot/prepare.sh" "$2" "$4" "$muos/share/bootlogo/640x480/bootlogo.bmp"
 bash "$files/stage-modules.sh" "$kit" "$3"
-python3 "$files/stage-wifi.py" "$3" "$kit"
+python3 "$files/stage_wifi.py" "$3" "$kit"
 bash "$files/stage-audio.sh" "$3" "$muos/script/init/S80pipewire.sh" "$kit/audio"

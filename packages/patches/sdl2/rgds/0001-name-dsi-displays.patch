@@ -1,0 +1,21 @@
+--- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
++++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+@@ -719,6 +719,7 @@
+     SDL_VideoData *viddata = ((SDL_VideoData *)_this->driverdata);
+     SDL_DisplayData *dispdata = NULL;
+     SDL_VideoDisplay display = { 0 };
++    char connector_name[32];
+     SDL_DisplayModeData *modedata = NULL;
+     drmModeEncoder *encoder = NULL;
+     drmModeCrtc *crtc = NULL;
+@@ -905,6 +906,10 @@
+     display.desktop_mode.driverdata = modedata;
+     display.current_mode = display.desktop_mode;
+ 
++    if (connector->connector_type == DRM_MODE_CONNECTOR_DSI) {
++        SDL_snprintf(connector_name, sizeof(connector_name), "DSI-%u", connector->connector_type_id);
++        display.name = connector_name;
++    }
+     /* Add the display to the list of SDL displays. */
+     SDL_AddVideoDisplay(&display, SDL_FALSE);
+ 

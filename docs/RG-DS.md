@@ -109,3 +109,16 @@ catalogue, and require frames on two simulated panels. Use the handheld to
 check screen order, touch, brightness, speaker and headphone routing, Wi-Fi,
 battery reporting and actual frame pacing. Live achievements need a separate
 test. A successful simulated launch covers none of those hardware checks.
+
+## Rebuilding the graphics layer
+
+The imported runtime already contains the matching Mesa libraries. For work
+on replacing that dependency, run the following from Roux to prepare the
+local Panfrost and GLVND overlay for the upstream vendor recipe.
+
+```sh
+python3 packages/files/rgds-runtime/stage-graphics.py . "$SYSTEM"
+```
+
+The generated vendor archive is ignored. The platform SDL2 patch gives
+KMSDRM connectors stable DSI names, with DSI-2 on top and DSI-1 below.
