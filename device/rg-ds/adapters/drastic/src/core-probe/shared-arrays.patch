@@ -1,0 +1,104 @@
+--- a/FakeJNI.h
++++ b/FakeJNI.h
+@@ -50,7 +50,8 @@
+ // drastic's getScreenBuffers(II)V JNI export. The allocation lives
+ // for the lifetime of the process. Used by DrasticRunner to provide
+ // the top/bottom-screen pixel destination buffers.
+-jintArray allocIntArray(jsize length);
++// Optional external storage must outlive the JNI array.
++jintArray allocIntArray(jsize length, jint* external = nullptr);
+ 
+ // Read back the pixels that drastic wrote into a FakeIntArray via
+ // getScreenBuffers. Returns a pointer to the internal storage --
+--- a/FakeJNI.cpp
++++ b/FakeJNI.cpp
+@@ -108,7 +108,9 @@
+ 
+ struct FakeIntArray {
+     ArrayKind kind = kArrInt;   // MUST be first member
+-    std::vector<jint> data;
++    std::vector<jint> owned;
++    jint* pixels = nullptr;
++    jsize length = 0;
+ };
+ 
+ struct FakeByteArray {
+@@ -147,9 +149,12 @@
+ // Public helper exposed to DrasticRunner: create a FakeIntArray with
+ // `length` zero-initialized jint elements. Stored in the pool; caller
+ // passes the returned pointer into JNI calls that expect a jintArray.
+-jintArray allocIntArray(jsize length) {
++jintArray allocIntArray(jsize length, jint* external) {
+     auto a = std::make_unique<FakeIntArray>();
+-    a->data.resize(length, 0);
++    if (length < 0) return nullptr;
++    a->length = length;
++    if (!external) a->owned.resize(length);
++    a->pixels = external ? external : a->owned.data();
+     FakeIntArray* raw = a.get();
+     sIntArrayPool.push_back(std::move(a));
+     return (jintArray)(void*)raw;
+@@ -157,12 +162,12 @@
+ 
+ const jint* getIntArrayData(jintArray arr) {
+     FakeIntArray* a = (FakeIntArray*)(void*)arr;
+-    return a ? a->data.data() : nullptr;
++    return a ? a->pixels : nullptr;
+ }
+ 
+ jsize getIntArrayLength(jintArray arr) {
+     FakeIntArray* a = (FakeIntArray*)(void*)arr;
+-    return a ? (jsize)a->data.size() : 0;
++    return a ? a->length : 0;
+ }
+ 
+ // byte[] pool, mirroring the int[] pool above. drastic allocates these
+@@ -920,7 +925,7 @@
+     if (arrayKindOf(arr) == kArrByte) {
+         return (jsize)((FakeByteArray*)(void*)arr)->data.size();
+     }
+-    return (jsize)((FakeIntArray*)(void*)arr)->data.size();
++    return ((FakeIntArray*)(void*)arr)->length;
+ }
+ 
+ static jbyteArray JNICALL FakeNewByteArray(JNIEnv* env, jsize length) {
+@@ -972,7 +977,7 @@
+     (void)env;
+     if (isCopy) *isCopy = JNI_FALSE;
+     FakeIntArray* a = (FakeIntArray*)(void*)arr;
+-    return a ? a->data.data() : nullptr;
++    return a ? a->pixels : nullptr;
+ }
+ 
+ static void JNICALL FakeReleaseIntArrayElements(JNIEnv* env, jintArray arr,
+@@ -987,8 +992,8 @@
+     FakeIntArray* a = (FakeIntArray*)(void*)arr;
+     if (!a || !buf) return;
+     if (start < 0 || len <= 0) return;
+-    if ((size_t)(start + len) > a->data.size()) return;
+-    memcpy(buf, a->data.data() + start, len * sizeof(jint));
++    if (start > a->length || len > a->length - start) return;
++    memcpy(buf, a->pixels + start, len * sizeof(jint));
+ }
+ 
+ static void JNICALL FakeSetIntArrayRegion(JNIEnv* env, jintArray arr,
+@@ -998,8 +1003,8 @@
+     FakeIntArray* a = (FakeIntArray*)(void*)arr;
+     if (!a || !buf) return;
+     if (start < 0 || len <= 0) return;
+-    if ((size_t)(start + len) > a->data.size()) return;
+-    memcpy(a->data.data() + start, buf, len * sizeof(jint));
++    if (start > a->length || len > a->length - start) return;
++    memcpy(a->pixels + start, buf, len * sizeof(jint));
+ }
+ 
+ // Primitive array critical access. Drastic's getScreenBuffers most
+@@ -1017,7 +1022,7 @@
+         return b->data.empty() ? nullptr : (void*)b->data.data();
+     }
+     auto* a = (FakeIntArray*)(void*)arr;
+-    return a->data.empty() ? nullptr : (void*)a->data.data();
++    return a->pixels;
+ }
+ 
+ static void JNICALL FakeReleasePrimitiveArrayCritical(JNIEnv* env, jarray arr,
