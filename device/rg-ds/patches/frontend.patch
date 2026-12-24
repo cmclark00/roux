@@ -1,0 +1,662 @@
+diff --git a/common/Makefile b/common/Makefile
+index ecb550a..0d94ce5 100755
+--- a/common/Makefile
++++ b/common/Makefile
+@@ -17,7 +17,7 @@ CONFIG_SRCS = \
+     config/passcode.c config/skip.c config/var_store.c
+ 
+ PLATFORM_SRCS = \
+-    platform/audio.c platform/battery.c platform/bluetooth.c platform/board.c \
++    platform/audio.c platform/battery.c platform/bluetooth.c platform/board.c platform/rgds-panel.c \
+     platform/control.c platform/cpu_profile.c platform/device.c platform/display.c platform/input.c platform/media.c \
+     platform/h700.c platform/soundfont.c platform/stickpoll.c platform/sysinfo.c platform/timezone.c platform/video.c
+ 
+diff --git a/common/platform/board.c b/common/platform/board.c
+index 6f4a390..4270fd0 100755
+--- a/common/platform/board.c
++++ b/common/platform/board.c
+@@ -15,6 +15,7 @@
+ #define TOUCH_EVENT_OFFSET(FROM, ADD) {board_event_offset_touch, FROM, ADD}
+ 
+ static const board_info_t board_table[] = {
++    {"Anbernic RG DS", "rg-ds", board_special_none, nop, nop, nop, NO_EVENT_OFFSET, regular},
+     {"MustardOS QEMU", "qemu-x86_64", board_special_none, nop, nop, nop, NO_EVENT_OFFSET, regular},
+ 
+     {"Generic H36S", "gcs-h36s", board_special_none, nop, nop, nop, NO_EVENT_OFFSET, regular},
+@@ -201,6 +202,17 @@ int board_volume_event_index(void) {
+ }
+ 
+ int board_power_event_index(void) {
++    if (current_board && !strcmp(current_board->code, "rg-ds")) {
++        for (int idx = 0; idx < VOLUME_KEY_EVENT_SCAN; ++idx) {
++            char path[32], name[128] = {0};
++            snprintf(path, sizeof(path), "/dev/input/event%d", idx);
++            int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++            if (fd < 0) continue;
++            int match = ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0 && !strcmp(name, "rk805 pwrkey");
++            close(fd);
++            if (match) return idx;
++        }
++    }
+     return current_board ? board_adjust_event_index(current_board->pwr_event) : nop;
+ }
+ 
+diff --git a/common/platform/display.c b/common/platform/display.c
+index 5369dd5..39ca4be 100755
+--- a/common/platform/display.c
++++ b/common/platform/display.c
+@@ -1,3 +1,4 @@
++#include <common/platform/rgds-panel.h>
+ #include <fcntl.h>
+ #include <dirent.h>
+ #include <stdio.h>
+@@ -850,8 +851,9 @@ void sdl_init(void) {
+     SDL_ShowCursor(SDL_DISABLE);
+     update_render_state();
+ 
++    const int pos = !strcmp(device.board.name, "rg-ds") ? rgds_position() : SDL_WINDOWPOS_CENTERED;
+     monitor.window = SDL_CreateWindow(
+-        MUX_CALLER, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, device.screen.width, device.screen.height,
++        MUX_CALLER, pos, pos, device.screen.width, device.screen.height,
+         SDL_WINDOW_FULLSCREEN | SDL_WINDOW_ALWAYS_ON_TOP | SDL_WINDOW_ALLOW_HIGHDPI
+     );
+     if (!monitor.window) {
+@@ -970,6 +972,7 @@ void sdl_init(void) {
+ }
+ 
+ static void release_display(void) {
++    rgds_close();
+     image_async_shutdown();
+     anim_unload();
+     if (active_saver == saver_type_video && video_saver_running) {
+diff --git a/common/platform/input.c b/common/platform/input.c
+index 19da194..00e2842 100755
+--- a/common/platform/input.c
++++ b/common/platform/input.c
+@@ -1843,10 +1843,12 @@ static void drain_fd(const int fd) {
+     }
+ }
+ 
+-static int input_wait_event(SDL_Event *ev, const int timeout) {
++// Bound the fallback only when SDL cannot expose an evdev wake handle.
++static int input_wait_event(SDL_Event *ev, int timeout, const int rgds_menu) {
+     if (SDL_PollEvent(ev)) return 1;
+     if (timeout <= 0) return 0;
+     if (watch_dirty) rebuild_watch_fds();
++    if (rgds_menu && device_count && !watch_count && timeout > 8) timeout = 8;
+ 
+     struct pollfd fds[1 + MAX_INPUT_DEVICES + INPUT_WATCH_EXTRA_MAX];
+     int count = 0;
+@@ -1881,7 +1883,32 @@ static int input_wait_event(SDL_Event *ev, const int timeout) {
+     return SDL_PollEvent(ev);
+ }
+ 
++// The first present after a direction change measures frontend work only.
++// The report lives in tmpfs and never includes button identities.
++static uint64_t menu_press_time;
++static unsigned menu_samples;
++
++static void menu_presented(double draw_ms, double flip_ms) {
++    if (!menu_press_time) return;
++    const uint64_t elapsed = SDL_GetPerformanceCounter() - menu_press_time;
++    menu_press_time = 0;
++    if (menu_samples >= 64) return;
++    menu_samples++;
++    FILE *out = fopen("/run/rgds-boot/menu.log", "a");
++    if (!out) return;
++    fprintf(
++        out, "dispatch_to_present_ms=%.2f draw_ms=%.2f flip_ms=%.2f watches=%d\n",
++        (double) elapsed * 1000.0 / (double) SDL_GetPerformanceFrequency(), draw_ms, flip_ms, watch_count
++    );
++    fclose(out);
++}
++
+ void mux_input_task(const mux_input_options *opts) {
++    const int rgds_menu = strcmp(device.board.name, "rg-ds") == 0 && strcmp(mux_module, "muxlaunch") == 0;
++    const uint64_t directions =
++        BIT(mux_input_dpad_up) | BIT(mux_input_dpad_down) | BIT(mux_input_dpad_left) | BIT(mux_input_dpad_right);
++    const int trace_menu = rgds_menu && access("/run/rgds-boot/menu.log", W_OK) == 0;
++    if (trace_menu) display_set_present_timing(menu_presented);
+     init_input_maps();
+ 
+     stop_flag = 0;
+@@ -1936,7 +1963,7 @@ void mux_input_task(const mux_input_options *opts) {
+             const int left = spent >= refresh->period ? 0 : (int) (refresh->period - spent);
+             if (timeout > left) timeout = left;
+         }
+-        if (!input_wait_event(&ev, timeout)) ev.type = SDL_USEREVENT;
++        if (!input_wait_event(&ev, timeout, rgds_menu)) ev.type = SDL_USEREVENT;
+ 
+         const uint64_t loop_start = fe_perf_begin();
+         const uint64_t input_start = fe_perf_begin();
+@@ -1944,6 +1971,9 @@ void mux_input_task(const mux_input_options *opts) {
+         do {
+             dispatch_input_event(&ev, &next_retry_tick, &retry_count);
+             if (opts->raw_event_handler) opts->raw_event_handler(&ev);
++            // A press and release can both be queued after a slow frame.
++            // Process each direction change before consuming the next one.
++            if (rgds_menu && ((pressed ^ held) & directions)) break;
+         } while (!stop_flag && SDL_PollEvent(&ev));
+ 
+         fe_perf_end(fe_perf_stage_input, input_start);
+@@ -1998,10 +2028,16 @@ void mux_input_task(const mux_input_options *opts) {
+         }
+ 
+         const uint64_t handle_start = fe_perf_begin();
++        const int moved = rgds_menu && (pressed & ~held & directions);
++        if (moved && trace_menu) menu_press_time = SDL_GetPerformanceCounter();
+         update_hold_modifier(opts);
+ 
+         handle_inputs(opts);
+         handle_combos(opts);
++        if (moved && !stop_flag) {
++            lv_timer_t *timer = mux_get_refresh_timer();
++            if (timer && !timer->paused) lv_timer_ready(timer);
++        }
+ 
+         if (opts->analogue_handler) opts->analogue_handler(raw_ls_x, raw_ls_y, raw_rs_x, raw_rs_y);
+         fe_perf_end(fe_perf_stage_nav, handle_start);
+@@ -2019,6 +2055,10 @@ void mux_input_task(const mux_input_options *opts) {
+         held = pressed;
+     }
+ 
++    if (trace_menu) {
++        display_set_present_timing(NULL);
++        menu_press_time = 0;
++    }
+     fe_perf_flush();
+     close_all_devices();
+ }
+diff --git a/common/ui/common.c b/common/ui/common.c
+index 26bef8e..d4632c1 100755
+--- a/common/ui/common.c
++++ b/common/ui/common.c
+@@ -1,3 +1,4 @@
++#include <common/platform/rgds-panel.h>
+ #include <stdlib.h>
+ #include <common/ui/rich_text.h>
+ #include <SDL2/SDL.h>
+@@ -1744,6 +1745,32 @@ int ui_common_progress_tick(void) {
+     return need_update;
+ }
+ 
++static const char *rgds_label(lv_obj_t *label) {
++    return label && lv_obj_is_valid(label) && lv_obj_check_type(label, &lv_label_class) ? lv_label_get_text(label)
++                                                                                        : NULL;
++}
++
++static void rgds_update(void) {
++    const char *focus = NULL, *path = NULL;
++    int total = 0, index = 0;
++    // Do not reflect network credentials, dialogs or keyboard input to the upper panel.
++    if (!strcmp(mux_module, "muxlaunch")) {
++        if (grid_mode_enabled) {
++            if (items && (size_t) current_item_index < item_count) focus = items[current_item_index].name;
++        } else if (ui_group) {
++            focus = rgds_label(lv_group_get_focused(ui_group));
++        }
++        total = grid_mode_enabled ? (int) item_count : ui_group ? (int) lv_group_get_obj_count(ui_group) : 0;
++        index = current_item_index;
++    } else if (!strcmp(mux_module, "muxplore") && items && (size_t) current_item_index < item_count) {
++        focus = items[current_item_index].display_name;
++        path = items[current_item_index].extra_data;
++        total = (int) item_count;
++        index = current_item_index;
++    }
++    rgds_tick(rgds_label(ui_lbl_title), focus, path, index, total);
++}
++
+ void ui_common_handle_idle(void) {
+     if (strcmp(mux_module, "mucredits") == 0 || strcmp(mux_module, "muxcharge") == 0) {
+         lv_task_handler();
+@@ -1788,6 +1815,7 @@ void ui_common_handle_idle(void) {
+     anim_process();
+ 
+     const uint32_t wait = need_update ? lv_task_handler() : lv_timer_handler();
++    if (!strcmp(device.board.name, "rg-ds")) rgds_update();
+     mux_input_set_wait(wait < LOOP_QUIET_MS ? wait : LOOP_QUIET_MS);
+ }
+ 
+diff --git a/input/common/uinput.h b/input/common/uinput.h
+index eefe0ce..a26b140 100755
+--- a/input/common/uinput.h
++++ b/input/common/uinput.h
+@@ -31,6 +31,7 @@ enum muos_gamepad_identity {
+     muos_product_rk_g350_v = 0x3501,
+     muos_product_rk_pixel_2 = 0x3502,
+     muos_product_rg_vita_pro = 0x3503,
++    muos_product_rg_ds = 0x3504,
+ };
+ 
+ struct gamepad_abs_desc {
+diff --git a/input/devices/evdev/portable.c b/input/devices/evdev/portable.c
+index e047109..4d442b9 100755
+--- a/input/devices/evdev/portable.c
++++ b/input/devices/evdev/portable.c
+@@ -32,9 +32,11 @@ enum portable_layout_id {
+     layout_pixel2,
+     layout_zero28,
+     layout_vita,
++    layout_rgds,
+ };
+ 
+ enum portable_rumble_id {
++    rumble_none,
+     rumble_axp,
+     rumble_rk_pwm,
+     rumble_vita_pwm,
+@@ -130,9 +132,20 @@ static const struct gamepad_desc rk_pixel_2_gamepad =
+ static const struct gamepad_desc rg_vita_pro_gamepad =
+     PORTABLE_DESC(muos_product_rg_vita_pro, portable_axes_sticks, vita_keys);
+ 
++/* The DS gamepad uses digital controls and two hat axes. */
++static const struct gamepad_desc rg_ds_gamepad = {
++    .name = MUOS_GAMEPAD_NAME,
++    .id = {BUS_VIRTUAL, muos_input_vendor, muos_product_rg_ds, muos_input_version},
++    .keys = portable_keys,
++    .key_count = sizeof(portable_keys) / sizeof(portable_keys[0]),
++    .axes = portable_axes_stickless,
++    .axis_count = sizeof(portable_axes_stickless) / sizeof(portable_axes_stickless[0]),
++};
++
+ #undef PORTABLE_DESC
+ 
+ static const struct portable_profile portable_profiles[] = {
++    {"rg-ds", "gpio-keys-control", "gpio-keys-volume", &rg_ds_gamepad, layout_rgds, rumble_none, 0, 0, 0},
+     {"gcs-h36s", "adc_gamepad", NULL, &gcs_h36s_gamepad, layout_standard, rumble_axp, 1, 1, 0},
+     {"mgx-zero28", "magicx-input", NULL, &mgx_zero28_gamepad, layout_zero28, rumble_axp, 1, 1, 0},
+     {"rk-g350-v", "g350_joypad", NULL, &rk_g350_v_gamepad, layout_g350, rumble_rk_pwm, 1, 1, 0},
+@@ -333,6 +346,10 @@ static unsigned short map_key(const struct portable_profile *profile, unsigned s
+         }
+     }
+     if (profile->layout == layout_zero28 && code == KEY_BACK) return BTN_MODE;
++    if (profile->layout == layout_rgds) {
++        if (code == BTN_EAST) return BTN_SOUTH;
++        if (code == BTN_SOUTH) return BTN_EAST;
++    }
+     if (profile->layout == layout_pixel2) {
+         if (code == BTN_SOUTH) return BTN_EAST;
+         if (code == BTN_EAST) return BTN_SOUTH;
+@@ -526,7 +543,7 @@ static int portable_initialise(
+         fprintf(stderr, "Auxiliary input is unavailable for %s\n", profile->id);
+     }
+     seed_axis_calibration(state);
+-    if (initialise_rumble(state, options) < 0 && options->verbose) {
++    if (profile->gamepad->enable_ff_rumble && initialise_rumble(state, options) < 0 && options->verbose) {
+         fprintf(stderr, "Rumble is unavailable for %s\n", profile->id);
+     }
+     if (profile->dpad_switch) state->dpad_to_stick = access(PIXEL_SWAP_PATH, F_OK) == 0;
+@@ -601,7 +618,11 @@ static void poll_auxiliary(struct portable_state *state) {
+ 
+     for (int i = 0; i < result; ++i) {
+         const struct input_event *event = &events[i];
+-        if (event->type == EV_KEY && event->code == KEY_BACK) {
++        if (state->profile->layout == layout_rgds && event->type == EV_KEY
++            && (event->code == KEY_VOLUMEUP || event->code == KEY_VOLUMEDOWN)) {
++            gamepad_emit_key(state->gamepad, event->code, event->value);
++            dirty = 1;
++        } else if (event->type == EV_KEY && event->code == KEY_BACK) {
+             gamepad_emit_key(state->gamepad, BTN_TRIGGER_HAPPY3, event->value);
+             dirty = 1;
+         } else if (event->type == EV_SYN && event->code == SYN_REPORT && dirty) {
+@@ -671,4 +692,6 @@ PORTABLE_BACKEND(rk_g350_v_profile, "rk-g350-v", "G350 V", rk_g350_v_gamepad, 1)
+ PORTABLE_BACKEND(rk_pixel_2_profile, "rk-pixel-2", "GKD PIXEL 2", rk_pixel_2_gamepad, 0);
+ PORTABLE_BACKEND(rg_vita_pro_profile, "rg-vita-pro", "ANBERNIC RG VITA PRO", rg_vita_pro_gamepad, 0);
+ 
++PORTABLE_BACKEND(rg_ds_profile, "rg-ds", "ANBERNIC RG DS", rg_ds_gamepad, 0);
++
+ #undef PORTABLE_BACKEND
+diff --git a/input/devices/evdev/portable.h b/input/devices/evdev/portable.h
+index 1df15fb..f9701e6 100755
+--- a/input/devices/evdev/portable.h
++++ b/input/devices/evdev/portable.h
+@@ -7,3 +7,4 @@ extern const struct device_backend mgx_zero28_profile;
+ extern const struct device_backend rk_g350_v_profile;
+ extern const struct device_backend rk_pixel_2_profile;
+ extern const struct device_backend rg_vita_pro_profile;
++extern const struct device_backend rg_ds_profile;
+diff --git a/input/devices/registry.c b/input/devices/registry.c
+index 22ecc31..a638bf7 100755
+--- a/input/devices/registry.c
++++ b/input/devices/registry.c
+@@ -16,7 +16,7 @@ static const struct device_backend *const BACKENDS[] = {
+     &rg28xx_h_profile,    &rg34xx_h_profile,   &rg34xx_sp_profile,     &rg35xx_2024_profile, &rg35xx_h_profile,
+     &rg35xx_plus_profile, &rg35xx_pro_profile, &rg35xx_sp_profile,     &rg40xx_h_profile,    &rg40xx_v_profile,
+     &rgcubexx_h_profile,  &gcs_h36s_profile,   &mgx_zero28_profile,    &rk_g350_v_profile,   &rk_pixel_2_profile,
+-    &rg_vita_pro_profile,
++    &rg_vita_pro_profile, &rg_ds_profile,
+ };
+ 
+ static const char board_name_path[] = "/opt/muos/device/config/board/name";
+diff --git a/common/platform/rgds-panel.c b/common/platform/rgds-panel.c
+new file mode 100755
+index 0000000..0e6405f
+--- /dev/null
++++ b/common/platform/rgds-panel.c
+@@ -0,0 +1,315 @@
++#include "rgds-panel.h"
++#include <unistd.h>
++#include <SDL2/SDL_ttf.h>
++#include <stdio.h>
++#include <string.h>
++#include <time.h>
++
++#ifndef RGDS_FONTS
++#define RGDS_FONTS "/usr/share/fonts/dejavu/"
++#endif
++
++static SDL_Window *upper;
++static SDL_Renderer *renderer;
++static SDL_Texture *scene, *icon;
++static TTF_Font *small, *large, *digits;
++static int display = -1, ttf;
++static Uint32 next_poll;
++static char last_page[256], last_focus[512], last_path[4096], clock_text[16];
++static int last_index, last_total, battery = -1, charging, wireless = -1;
++
++static void status(const char *msg) {
++    FILE *f = fopen("/run/rgds-boot/panel", "w");
++    if (f) {
++        fprintf(f, "rgds-panel %s\n", msg);
++        fclose(f);
++    }
++}
++
++int rgds_position(void) {
++    int lower = -1;
++    display = -1;
++    for (int i = 0; i < SDL_GetNumVideoDisplays(); ++i) {
++        const char *name = SDL_GetDisplayName(i);
++        if (name && !strcmp(name, "DSI-1")) lower = i;
++        if (name && !strcmp(name, "DSI-2")) display = i;
++    }
++    if (lower < 0 || display < 0) {
++        display = -1;
++        status("single screen fallback");
++        return SDL_WINDOWPOS_CENTERED;
++    }
++    SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
++    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
++    return SDL_WINDOWPOS_CENTERED_DISPLAY(lower);
++}
++
++static void box(SDL_Renderer *r, int x, int y, int w, int h, unsigned c) {
++    SDL_SetRenderDrawColor(r, c >> 16, (c >> 8) & 255, c & 255, 255);
++    SDL_RenderFillRect(r, &(SDL_Rect) {x, y, w, h});
++}
++
++static void pine(SDL_Renderer *r, int x, int y, int unit) {
++    for (int i = 0; i < 13; ++i) {
++        int n = i / 3 + (i % 3 == 2);
++        box(r, x - n * unit, y + (i - 14) * unit, (2 * n + 1) * unit, unit, 0x101827);
++    }
++    box(r, x, y - unit, unit, unit, 0x101827);
++}
++
++// Rasterise the static landscape once. Navigation only updates the text and icon.
++static SDL_Texture *landscape(void) {
++    SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, 640, 480, 32, SDL_PIXELFORMAT_ARGB8888);
++    if (!s) return NULL;
++    SDL_Renderer *r = SDL_CreateSoftwareRenderer(s);
++    if (!r) {
++        SDL_FreeSurface(s);
++        return NULL;
++    }
++    const unsigned sky[] = {0x101827, 0x16213a, 0x212d4b, 0x30395a, 0x514566, 0x82566b, 0xbf6965, 0xef9061};
++    box(r, 0, 0, 640, 480, 0x101827);
++    for (int i = 0; i < 8; ++i)
++        box(r, 0, i * 32, 640, 32, sky[i]);
++    unsigned seed = 91;
++    for (int i = 0; i < 46; ++i) {
++        seed = seed * 1664525u + 1013904223u;
++        int x = (seed % 156) * 4, y = 56 + ((seed >> 16) % 27) * 4;
++        if (x > 180 && x < 460) continue;
++        if (i % 6 == 0) {
++            box(r, x - 4, y, 10, 2, 0xffdf9a);
++            box(r, x, y - 4, 2, 10, 0xffdf9a);
++        } else
++            box(r, x, y, 2, 2, 0xb7c3db);
++    }
++    for (int y = -16; y <= 16; ++y) {
++        int x = 0;
++        while ((x + 1) * (x + 1) + y * y <= 256)
++            ++x;
++        if (y < 0 || y % 3) box(r, 318 - 4 * x, 220 + 4 * y, 8 * x + 4, 4, y < 0 ? 0xffdc78 : 0xffb541);
++    }
++    const int far[] = {204, 200, 184, 212, 208, 232, 220, 236, 252, 248, 260,
++                       240, 232, 208, 220, 192, 200, 176, 204, 192, 180};
++    const int near[] = {208, 224, 228, 248, 244, 260, 256, 276, 272, 284, 284,
++                        280, 268, 276, 256, 252, 228, 236, 216, 208, 196};
++    for (int i = 0; i < 160; ++i) {
++        int j = i / 8, k = i % 8;
++        int a = ((8 - k) * far[j] + k * far[j + 1]) / 32 * 4;
++        int b = ((8 - k) * near[j] + k * near[j + 1]) / 32 * 4;
++        box(r, i * 4, a, 4, 300 - a, 0x584465);
++        box(r, i * 4, b, 4, 300 - b, 0x292d4c);
++    }
++    box(r, 0, 288, 640, 68, 0x393958);
++    for (int i = 0; i < 45; ++i) {
++        seed = seed * 1664525u + 1013904223u;
++        box(r, 4 * (seed % 150), 292 + 4 * ((seed >> 16) % 15), 8 + 4 * (i % 10), 4, 0x514565);
++    }
++    for (int i = 0; i < 8; ++i)
++        box(r, 272 + i * 5 + i % 2 * 12, 288 + i * 8, 100 - 10 * i, 4, i < 3 ? 0xffaf51 : 0xd87759);
++    for (int side = 0; side < 2; ++side) {
++        for (int i = 0; i < 80; ++i) {
++            int y = 248 + i * 4 / 3 / 4 * 4;
++            box(r, side ? 636 - 4 * i : 4 * i, y, 4, 356 - y, 0x101827);
++            if (i < 50 && i % 5 == 0) pine(r, side ? 636 - 4 * i : 4 * i, y + 4, 1 + (50 - i) / 12 + (i % 3));
++        }
++    }
++    SDL_RenderPresent(r);
++    SDL_Texture *t = SDL_CreateTextureFromSurface(renderer, s);
++    SDL_DestroyRenderer(r);
++    SDL_FreeSurface(s);
++    return t;
++}
++
++static void text_line(TTF_Font *font, const char *text, int x, int y, int width, int centre, SDL_Color colour) {
++    if (!text || !*text) return;
++    char buf[512];
++    SDL_strlcpy(buf, text, sizeof(buf));
++    int w = 0, h = 0;
++    if (TTF_SizeUTF8(font, buf, &w, &h) < 0) return;
++    if (w > width) {
++        size_t n = strlen(buf);
++        if (n > sizeof(buf) - 4) n = sizeof(buf) - 4;
++        do {
++            do {
++                --n;
++            } while (n && (buf[n] & 0xc0) == 0x80);
++            strcpy(buf + n, "…");
++        } while (n && !TTF_SizeUTF8(font, buf, &w, &h) && w > width);
++    }
++    SDL_Surface *s = TTF_RenderUTF8_Blended(font, buf, colour);
++    if (!s) return;
++    SDL_Texture *t = SDL_CreateTextureFromSurface(renderer, s);
++    if (t) {
++        SDL_RenderCopy(renderer, t, NULL, &(SDL_Rect) {centre ? x - s->w / 2 : x, y, s->w, s->h});
++        SDL_DestroyTexture(t);
++    }
++    SDL_FreeSurface(s);
++}
++
++// Only read the fixed, bounded DS banner region of the user's selected file.
++static SDL_Texture *banner(const char *path) {
++    const char *ext = strrchr(path, '.');
++    if (path[0] != '/' || !ext || SDL_strcasecmp(ext, ".nds")) return NULL;
++    FILE *f = fopen(path, "rb");
++    if (!f) return NULL;
++    Uint32 offset = 0, pixels[1024];
++    Uint8 data[544];
++    int ok = !fseek(f, 0x68, SEEK_SET) && fread(&offset, 4, 1, f) == 1;
++    offset = SDL_SwapLE32(offset);
++    ok = ok && offset >= 0x200 && offset <= 0x3fffffff && !fseek(f, offset + 32, SEEK_SET)
++         && fread(data, sizeof(data), 1, f) == 1;
++    fclose(f);
++    if (!ok) return NULL;
++    for (int i = 0; i < 1024; ++i) {
++        int x = i % 32, y = i / 32, p = (y / 8 * 4 + x / 8) * 64 + y % 8 * 8 + x % 8;
++        int idx = (data[p / 2] >> (4 * (p % 2))) & 15;
++        int c = data[512 + 2 * idx] + 256 * data[513 + 2 * idx];
++        pixels[i] = idx ? 0xff000000u | ((c & 31) * 255 / 31 << 16) | ((c >> 5 & 31) * 255 / 31 << 8)
++                              | ((c >> 10 & 31) * 255 / 31)
++                        : 0;
++    }
++    SDL_Texture *t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 32, 32);
++    if (t) {
++        SDL_UpdateTexture(t, NULL, pixels, 128);
++        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
++        SDL_SetTextureScaleMode(t, SDL_ScaleModeNearest);
++    }
++    return t;
++}
++
++static void draw(void) {
++    const SDL_Color white = {251, 247, 234, 255}, gold = {255, 203, 78, 255};
++    SDL_RenderCopy(renderer, scene, NULL, NULL);
++    for (int i = 0; i < 2; ++i) {
++        box(renderer, 30, 23 + i * 13, 20, 11, 0xffcb4e);
++        box(renderer, 33, 26 + i * 13, 14, 5, 0x101827);
++    }
++    text_line(small, "RG DS", 62, 24, 128, 0, white);
++    text_line(
++        small,
++        wireless < 0 ? "Wi-Fi  —"
++        : wireless   ? "Wi-Fi  •"
++                     : "Wi-Fi  ○",
++        432, 24, 102, 0, wireless > 0 ? gold : white
++    );
++    box(renderer, 578, 27, 30, 16, 0xfbf7ea);
++    box(renderer, 580, 29, 26, 12, 0x101827);
++    box(renderer, 609, 32, 3, 6, 0xfbf7ea);
++    if (battery >= 0 && battery <= 100) {
++        char pct[12];
++        snprintf(pct, sizeof(pct), "%d%%", battery);
++        text_line(small, pct, 546, 24, 60, 1, white);
++        box(renderer, 582, 31, 22 * battery / 100, 8, charging ? 0x71e4b1 : battery < 15 ? 0xff8968 : 0xffcb4e);
++        if (charging) {
++            box(renderer, 589, 11, 10, 3, 0x71e4b1);
++            box(renderer, 592, 8, 3, 9, 0x71e4b1);
++        }
++    }
++    text_line(digits, clock_text, 320, 56, 320, 1, white);
++    int left = icon ? 118 : 32;
++    if (icon) SDL_RenderCopy(renderer, icon, NULL, &(SDL_Rect) {32, 380, 64, 64});
++    text_line(small, *last_focus && *last_page ? last_page : "mustardOS", left, 370, 440 - left, 0, gold);
++    if (last_total > 0 && last_index >= 0 && last_index < last_total) {
++        char count[36];
++        snprintf(count, sizeof(count), "%d / %d", last_index + 1, last_total);
++        text_line(small, count, 546, 370, 130, 1, white);
++    }
++    text_line(large, *last_focus ? last_focus : *last_page ? last_page : "RG DS", left, 400, 608 - left, 0, white);
++    SDL_RenderPresent(renderer);
++}
++
++static int open_panel(void) {
++    if (TTF_Init() < 0) return 0;
++    ttf = 1;
++    small = TTF_OpenFont(RGDS_FONTS "DejaVuSans-Bold.ttf", 18);
++    large = TTF_OpenFont(RGDS_FONTS "DejaVuSans-Bold.ttf", 32);
++    digits = TTF_OpenFont(RGDS_FONTS "DejaVuSans.ttf", 76);
++    if (!small || !large || !digits) return 0;
++    int pos = SDL_WINDOWPOS_CENTERED_DISPLAY(display);
++    upper = SDL_CreateWindow("RG DS", pos, pos, 640, 480, SDL_WINDOW_FULLSCREEN_DESKTOP);
++    if (!upper || SDL_GetWindowDisplayIndex(upper) != display) return 0;
++    renderer = SDL_CreateRenderer(upper, -1, SDL_RENDERER_ACCELERATED);
++    if (!renderer) return 0;
++    SDL_RenderSetLogicalSize(renderer, 640, 480);
++    SDL_RenderSetVSync(renderer, 0);
++    scene = landscape();
++    return scene != NULL;
++}
++
++void rgds_close(void) {
++    SDL_Window *window = SDL_GL_GetCurrentWindow();
++    SDL_GLContext context = SDL_GL_GetCurrentContext();
++    if (icon) SDL_DestroyTexture(icon);
++    if (scene) SDL_DestroyTexture(scene);
++    if (renderer) SDL_DestroyRenderer(renderer);
++    if (upper) SDL_DestroyWindow(upper);
++    if (context && window && window != upper) SDL_GL_MakeCurrent(window, context);
++    if (digits) TTF_CloseFont(digits);
++    if (large) TTF_CloseFont(large);
++    if (small) TTF_CloseFont(small);
++    if (ttf) TTF_Quit();
++    upper = NULL;
++    renderer = NULL;
++    scene = icon = NULL;
++    small = large = digits = NULL;
++    display = -1;
++    ttf = 0;
++    next_poll = 0;
++    *last_path = 0;
++}
++
++static int read_number(const char *file) {
++    FILE *f = fopen(file, "r");
++    if (!f) return -1;
++    int value;
++    if (fscanf(f, "%d", &value) != 1) value = -1;
++    fclose(f);
++    return value;
++}
++
++void rgds_tick(const char *page, const char *focus, const char *path, int index, int total) {
++    if (display < 0) return;
++    if (!page) page = "";
++    if (!focus) focus = "";
++    if (!path) path = "";
++    int new_icon = strncmp(last_path, path, sizeof(last_path) - 1) != 0;
++    int changed = !upper || new_icon || index != last_index || total != last_total
++                  || strncmp(last_page, page, sizeof(last_page) - 1)
++                  || strncmp(last_focus, focus, sizeof(last_focus) - 1);
++    Uint32 now = SDL_GetTicks();
++    if (!upper || SDL_TICKS_PASSED(now, next_poll)) {
++        next_poll = now + 3000;
++        time_t epoch = time(NULL);
++        struct tm tm;
++        char buf[16] = "--:--";
++        if (localtime_r(&epoch, &tm)) strftime(buf, sizeof(buf), "%H:%M", &tm);
++        int pct = read_number("/run/muos/battery/capacity");
++        int plugged = read_number("/run/muos/battery/charging") == 1;
++        int link = read_number("/sys/class/net/wlan0/carrier");
++        if (link < 0 && !access("/sys/class/net/wlan0", F_OK)) link = 0;
++        changed |= plugged != charging || battery != pct || wireless != link || strcmp(buf, clock_text);
++        charging = plugged;
++        battery = pct;
++        wireless = link;
++        SDL_strlcpy(clock_text, buf, sizeof(clock_text));
++    }
++    if (!changed) return;
++    SDL_Window *window = SDL_GL_GetCurrentWindow();
++    SDL_GLContext context = SDL_GL_GetCurrentContext();
++    if (!upper && !open_panel()) {
++        status("upper unavailable, using lower only");
++        rgds_close();
++    } else {
++        if (!*last_page) status("DSI-1 menu, DSI-2 dashboard");
++        SDL_strlcpy(last_page, page, sizeof(last_page));
++        SDL_strlcpy(last_focus, focus, sizeof(last_focus));
++        last_index = index;
++        last_total = total;
++        if (new_icon) {
++            SDL_strlcpy(last_path, path, sizeof(last_path));
++            if (icon) SDL_DestroyTexture(icon);
++            icon = strlen(path) < sizeof(last_path) ? banner(path) : NULL;
++        }
++        draw();
++    }
++    if (context && window) SDL_GL_MakeCurrent(window, context);
++}
+diff --git a/common/platform/rgds-panel.h b/common/platform/rgds-panel.h
+new file mode 100755
+index 0000000..d545eb9
+--- /dev/null
++++ b/common/platform/rgds-panel.h
+@@ -0,0 +1,5 @@
++#pragma once
++#include <SDL2/SDL.h>
++int rgds_position(void);
++void rgds_close(void);
++void rgds_tick(const char *page, const char *focus, const char *path, int index, int total);

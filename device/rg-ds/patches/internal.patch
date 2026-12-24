@@ -1,0 +1,177 @@
+diff --git a/script/device/module.sh b/script/device/module.sh
+index df844c1..2ef9a7c 100755
+--- a/script/device/module.sh
++++ b/script/device/module.sh
+@@ -68,6 +68,12 @@ case "$1" in
+ 			gcs-h36s)
+ 				GCS_GPU_STACK
+ 
++				if ! pidof muinput >/dev/null 2>&1; then
++					/opt/muos/frontend/daemon/muinput &
++				fi
++				;;
++			rg-ds)
++				modprobe panfrost
+ 				if ! pidof muinput >/dev/null 2>&1; then
+ 					/opt/muos/frontend/daemon/muinput &
+ 				fi
+@@ -175,6 +181,7 @@ case "$1" in
+ 
+ 		case "$BOARD_NAME" in
+ 			gcs-h36s) rmmod dc_sunxi 2>/dev/null ;;
++			rg-ds) : ;;
+ 			rg*)
+ 				modprobe -qr mali_kbase
+ 				modprobe -qr squashfs
+diff --git a/script/device/speaker.sh b/script/device/speaker.sh
+index 2725a0c..c8b161a 100755
+--- a/script/device/speaker.sh
++++ b/script/device/speaker.sh
+@@ -7,6 +7,10 @@ AUDIO_SWAP="/opt/muos/config/settings/advanced/audio_swap"
+ 
+ CHANNEL_SWITCH() {
+ 	case "$(GET_VAR "device" "board/name")" in
++		rg-ds)
++			amixer -q -c "$CARD" sset "Playback Mux" HP
++			return
++			;;
+ 		rg-vita-pro)
+ 			# ES8388 exposes no OutputL/OutputR mixer routing controls.
+ 			return 0
+diff --git a/script/init/S75bluetooth.sh b/script/init/S75bluetooth.sh
+index 6462b4e..358c3ca 100755
+--- a/script/init/S75bluetooth.sh
++++ b/script/init/S75bluetooth.sh
+@@ -83,7 +83,7 @@ ATTACH_HCI() {
+ 	rfkill unblock bluetooth 2>/dev/null
+ 
+ 	case "$BOARD_NAME" in
+-		rg-vita*) return 1 ;;
++		rg-ds | rg-vita*) return 1 ;;
+ 		rg*)
+ 			modprobe /lib/modules/4.9.170/kernel/drivers/bluetooth/rtl_btlpm.ko
+ 			rtk_hciattach -n -s 115200 /dev/ttyS1 rtk_h5 >/dev/null 2>&1 &
+@@ -100,6 +100,12 @@ DO_START() {
+ 	SET_STATE starting
+ 
+ 	case "$BOARD_NAME" in
++		rg-ds)
++			if ! HCI_READY; then
++				SET_STATE unavailable
++				return 0
++			fi
++			;;
+ 		rg-vita*) ;; # Add this at some stage...
+ 		rg*)
+ 			NET_NAME=$(GET_VAR "device" "network/name")
+@@ -140,7 +146,7 @@ DO_START() {
+ 	esac
+ 
+ 	case "$BOARD_NAME" in
+-		rg-vita*)
++		rg-ds | rg-vita*)
+ 			WAIT_UNTIL HCI_READY || true
+ 			;;
+ 		*)
+@@ -230,6 +236,7 @@ DO_STOP() {
+ 	fi
+ 	rfkill block bluetooth 2>/dev/null
+ 	case "$BOARD_NAME" in
++		rg-ds) ;;
+ 		rg*) modprobe -qr rtl_btlpm 2>/dev/null ;;
+ 	esac
+ 	sleep 0.1
+diff --git a/script/system/halt.sh b/script/system/halt.sh
+index 025e13b..6a1669b 100755
+--- a/script/system/halt.sh
++++ b/script/system/halt.sh
+@@ -392,5 +392,6 @@ PMIC_RESTART
+ "$ACTION" -f
+ 
+ case "$ACTION:$BOARD_NAME" in
++	poweroff:rg-ds) ;;
+ 	poweroff:rg*) echo 0x1801 >"/sys/class/axp/axp_reg" ;;
+ esac
+diff --git a/script/system/reset.sh b/script/system/reset.sh
+index 278312d..a19a806 100755
+--- a/script/system/reset.sh
++++ b/script/system/reset.sh
+@@ -12,6 +12,17 @@ NETWORK_ENABLED="$(GET_VAR "device" "board/network")"
+ NET_IFACE="$(GET_VAR "device" "network/iface")"
+ 
+ ROM_PART="/dev/${ROM_DEV}${ROM_SEP}${ROM_NUM}"
++if [ "$(GET_VAR device board/name)" = rg-ds ]; then
++    root_id=$(awk '$5 == "/" { print $3; exit }' /proc/self/mountinfo)
++    root_block=$(readlink -f "/sys/dev/block/$root_id")
++    target_block=$(readlink -f "/sys/class/block/${ROM_PART##*/}")
++    if [ "$ROM_PART" != /dev/mmcblk1p3 ] || [ "${root_block##*/}" != mmcblk1p2 ] ||
++       [ "${target_block%/*}" != "${root_block%/*}" ] ||
++       [ "$(cat /sys/class/block/mmcblk1/device/type)" != SD ]; then
++        echo "RG DS first boot could not verify the removable root card" >&2
++        exit 1
++    fi
++fi
+ 
+ case "$ROM_TYPE" in
+ 	exfat) ROM_MOUNT_OPTS="rw,noatime,nofail" ;;
+diff --git a/script/var/display.sh b/script/var/display.sh
+index f4dd6ee..cd138d5 100755
+--- a/script/var/display.sh
++++ b/script/var/display.sh
+@@ -245,6 +245,12 @@ DISPLAY_WRITE() {
+ 	DW_PARAM="${3}"
+ 
+ 	# Only brightness belongs on a sysfs backlight, output switching must reach the display driver
++	if [ "$(GET_VAR device board/name)" = rg-ds ]; then
++		[ "$DW_CMD" = "setbl" ] || return 0
++		. "${MUOS_VAR_DIR:-/opt/muos/script/var}/rgds-backlight.sh"
++		RGDS_BACKLIGHT setbl "$DW_PARAM"
++		return
++	fi
+ 	if [ "$DW_CMD" = "setbl" ] && DISPLAY_SYSFS_BACKLIGHT; then
+ 		printf "%s" "$DW_PARAM" >"$BL_PATH_CACHE/brightness"
+ 		return
+@@ -269,6 +275,12 @@ DISPLAY_READ() {
+ 	DR_NAME="${1}"
+ 	DR_CMD="${2}"
+ 
++	if [ "$(GET_VAR device board/name)" = rg-ds ]; then
++		[ "$DR_CMD" = "getbl" ] || return 0
++		. "${MUOS_VAR_DIR:-/opt/muos/script/var}/rgds-backlight.sh"
++		RGDS_BACKLIGHT getbl
++		return
++	fi
+ 	if [ "$DR_CMD" = "getbl" ] && DISPLAY_SYSFS_BACKLIGHT; then
+ 		IFS= read -r BL_VAL <"$BL_PATH_CACHE/brightness" && printf "%s\n" "$BL_VAL"
+ 		return
+diff --git a/script/var/rgds-backlight.sh b/script/var/rgds-backlight.sh
+new file mode 100644
+index 0000000..baa22cc
+--- /dev/null
++++ b/script/var/rgds-backlight.sh
+@@ -0,0 +1,25 @@
++# The muOS slider uses 0..255. Each PWM driver publishes its own range.
++RGDS_BACKLIGHT() (
++    operation=$1
++    value=${2:-0}
++    case "$value" in ''|*[!0-9]*) return 1 ;; esac
++    [ "$value" -le 255 ] || return 1
++    for node in "${RGDS_BACKLIGHT_ROOT:-/sys/class/backlight}"/backlight[01]; do
++        [ -r "$node/max_brightness" ] || continue
++        read -r maximum < "$node/max_brightness" || return 1
++        case "$maximum" in ''|*[!0-9]*|0) return 1 ;; esac
++        case "$operation" in
++            getbl)
++                read -r current < "$node/brightness" || return 1
++                printf '%s\n' "$(((current * 255 + maximum / 2) / maximum))"
++                return 0 ;;
++            setbl)
++                level=$(((value * maximum + 127) / 255))
++                if [ "$value" -gt 0 ] && [ "$level" -eq 0 ]; then level=1; fi
++                printf '%s\n' "$level" > "$node/brightness" || return 1
++                applied=1 ;;
++            *) return 1 ;;
++        esac
++    done
++    [ "${applied:-0}" = 1 ]
++)
