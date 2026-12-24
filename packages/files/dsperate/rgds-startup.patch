@@ -1,0 +1,144 @@
+--- a/src/frontend/sdl/main.cpp
++++ b/src/frontend/sdl/main.cpp
+@@ -2402,18 +2402,13 @@
+   if (g_kept.sdl) goto sdl_ready;   // an in-process restart: SDL is up, and the windows with it
+   wait_display_gate();
+   if (g_startup.gate == 0) g_startup.gate = boot_seconds();
+-  if (SDL_Init(init) != 0) {
+-    if ((init & SDL_INIT_AUDIO) && !driver_forced && !audio_driver.empty()) {
+-      unsetenv("SDL_AUDIODRIVER");
+-      if (SDL_Init(init) == 0) goto sdl_ready;
+-    }
++  std::fprintf(stderr, "rgds: SDL video\n");
++  if (SDL_Init(init & ~SDL_INIT_AUDIO) != 0) {
+     std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+-    if (!(init & SDL_INIT_AUDIO) || SDL_Init(init & ~SDL_INIT_AUDIO) != 0) return 1;
+-    audio_on = mic_on = false;   // no audio subsystem: run silent
++    return 1;
+   }
+ sdl_ready:
+   g_kept.sdl = true;
+-  if ((init & SDL_INIT_AUDIO) && !SDL_WasInit(SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) audio_on = mic_on = false;
+   if (!g_kept.d1) { g_kept.d1 = std::make_unique<ds::sdl::Display>(); g_kept.d2 = std::make_unique<ds::sdl::Display>(); }
+   ds::sdl::Display& display = *g_kept.d1;
+   ds::sdl::Display& display2 = *g_kept.d2;   // dual-window: the lower panel's window
+@@ -2462,7 +2457,9 @@
+   const bool windows_kept = display.is_open() && same_windows(g_kept.vs, vs);
+   if (display.is_open() && !windows_kept) { display.close(); display2.close(); }
+   g_kept.vs = vs;
++  std::fprintf(stderr, "rgds: windows\n");
+   if (!open_displays(vs, display, display2, windows_kept)) { release_video(false); return 1; }
++  std::fprintf(stderr, "rgds: windows ready\n");
+   if (g_startup.displays == 0) g_startup.displays = boot_seconds();
+   std::string gpu3d_refused;   // set where video.gpu3d is on and no raster starts: told on screen once the frame loop runs
+   ds::u32 gpu3d_scale2_asked = 2;   // the scale last given to the raster, half units (it takes it at its next frame: Renderer3D::gpu_scale2() is the one in use)
+@@ -2472,7 +2469,11 @@
+     static const std::vector<u32> blank(ds::SCREEN_W * ds::SCREEN_H, 0xFF000000u);
+     const u32* const bfb[2] = {blank.data(), blank.data()};
+     const Uint32 until = SDL_GetTicks() + 1000;
+-    for (; !windows_kept;) {   // kept windows have settled, and show the last picture until the next one
++    // Fullscreen KMSDRM has fixed connector sizes, no compositor configure to await.
++    const char* driver = SDL_GetCurrentVideoDriver();
++    const bool fixed = dual_window && vs.fullscreen && driver && !std::strcmp(driver, "KMSDRM") &&
++                       vs.want_sink == ds::frontend::Sink::Renderer;
++    for (; !windows_kept && !fixed;) {   // kept windows have settled, and show the last picture until the next one
+       bool done = display.settle_step(bfb);
+       if (dual_window) { done = display2.settle_step(bfb) && done; sync_dual_modes(display, display2); }
+       if (done || SDL_TICKS_PASSED(SDL_GetTicks(), until)) break;
+@@ -2493,6 +2494,17 @@
+   // audio.jack: the headphone jack moves the sound between two ALSA PCMs, "speaker" and "headphones", which OSperate
+   // defines (on the RG DS Plus they are two sound cards, so the stream itself has to move; no sound server does it
+   // there). auto: only under the supervisor; elsewhere the system's own sound server follows the jack.
++  // Match Nano: let SDL finish opening both displays before starting audio.
++  if ((init & SDL_INIT_AUDIO) && !SDL_WasInit(SDL_INIT_AUDIO)) {
++    std::fprintf(stderr, "rgds: audio init\n");
++    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
++      if (!driver_forced) unsetenv("SDL_AUDIODRIVER");
++      if (driver_forced || SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
++        std::fprintf(stderr, "rgds: audio unavailable\n");
++        audio_on = mic_on = false;
++      }
++    }
++  }
+   ds::sdl::HeadphoneJack headphone_jack;
+   const std::string jack_mode = cfg.str("audio.jack", "auto");
+   const char* jack_driver = SDL_GetCurrentAudioDriver();
+@@ -2501,7 +2513,11 @@
+   const auto jack_pcm = [&] { return std::string(headphone_jack.plugged() ? "headphones" : "speaker"); };
+   if (jack_live) setenv("AUDIODEV", jack_pcm().c_str(), 1);
+   ds::sdl::Audio audio;
+-  if (audio_on) audio.open(cfg.flag("audio.native_rate", true));
++  if (audio_on) {
++    std::fprintf(stderr, "rgds: audio open\n");
++    const bool opened = audio.open(cfg.flag("audio.native_rate", true));
++    std::fprintf(stderr, "rgds: audio %s\n", opened ? "ready" : "unavailable");
++  } else std::fprintf(stderr, "rgds: audio off\n");
+   audio.set_volume(cfg.num("audio.volume", 100));
+   // audio.hw_filter: the output stage in the frontend, the 10 bits in the core (the DS's alone; Spu::set_ten_bit).
+   const auto apply_hw_audio = [&](bool on) { audio.set_hw_filter(on); nds.spu.set_ten_bit(on); };
+@@ -2529,6 +2545,7 @@
+       audio.open_capture();
+   };
+ 
++  std::fprintf(stderr, "rgds: controllers\n");
+   ds::sdl::Input input;
+   input.set_touch_routes(std::move(touch_routes));
+   input.configure(cfg);
+@@ -2794,6 +2811,7 @@
+   // A bad dump stops a game named on the command line. Not the game list standing in for the menu
+   // (its notice names the dump), nor a game picked there (DSPERATE_PICKED, set for the restart):
+   // those go on with the stand-ins, as with no dump at all.
++  std::fprintf(stderr, "rgds: cartridge\n");
+   const bool picked_from_list = std::getenv("DSPERATE_PICKED") != nullptr;
+   unsetenv("DSPERATE_PICKED");
+   if (!bios_error.empty() && !no_firmware && !picked_from_list) {
+@@ -2846,6 +2864,7 @@
+     if (!nds.rom_zip_entry.empty()) VLOG("zip: %s\n", nds.rom_zip_entry.c_str());
+   }
+   Session session;
++  std::fprintf(stderr, "rgds: session\n");
+   session.open(nds, cfg, rom_path, save_arg);
+ 
+   cfg.set("video.aa", aa_ds(cfg.str("video.aa", "false")) ? "ds" : aa_on(cfg.str("video.aa", "false")) ? "true" : "false");
+@@ -3071,6 +3090,7 @@
+     }
+     return path;
+   };
++  std::fprintf(stderr, "rgds: save setup\n");
+   fill_slot2(choose_slot2());
+   session.sav = choose_cart_save();
+   // A replay must start from the same battery save every time, so it's loaded read-only.
+@@ -3112,6 +3132,7 @@
+       if (log.writing()) log.set_start(static_cast<u32>(nds.frame_count));
+     }
+   }
++  std::fprintf(stderr, "rgds: host devices\n");
+   startup_off_rt.reset();
+   // DS_GPU_KWORKERS=N: the kernel's GPU job kworkers at SCHED_FIFO N while the game runs (host_hold.h).
+   ds::sdl::GpuJobWorkers gpu_kworkers;
+@@ -4311,6 +4332,7 @@
+ #if DSPERATE_CHEEVOS
+   // RetroAchievements, Casual mode. Off unless asked for; every failure is
+   // reported once and then ignored.
++  std::fprintf(stderr, "rgds: achievements\n");
+   ds::cheevos::Client cheevos;
+   const bool cheevos_on = cfg.flag("cheevos.enabled", false);
+ #endif
+@@ -5026,6 +5048,7 @@
+   // for the ones started lazily.
+   ds::place_current_thread(ds::ThreadRole::Emu);
+   ds::place_foreign_threads();
++  std::fprintf(stderr, "rgds: event loop\n");
+   while (!input.quit() && !g_signalled && (frame_limit == 0 || frames < static_cast<u64>(frame_limit))) {
+     // Without dumps the game list is all there is: nothing may close it into a machine with no menu.
+     if (no_firmware && (!paused || !menu.open())) {
+@@ -5610,7 +5633,9 @@
+       }
+     } else
+ #endif
++    if (!frames) std::fprintf(stderr, "rgds: CPU frame\n");
+     nds.run_frame();
++    if (!frames) std::fprintf(stderr, "rgds: frame completed\n");
+ #if DSPERATE_CHEEVOS
+     // Exactly once per emulated frame: rcheevos keeps a delta per memory
+     // reference, so a second call collapses delta onto current, stopping

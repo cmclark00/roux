@@ -2,8 +2,7 @@
 real=/opt/muos/script/init/sysinit
 # Load the Mesa-compatible driver before udev probes the GPU in parallel.
 modprobe panfrost || echo 'RG DS: early Panfrost load failed, retrying during device setup'
-# The first image has the Mesa runtime under its SONAME only. SDL opens
-# libgbm.so by name, including after first-time setup has finished.
+# SDL opens libgbm.so by name. Support an older SONAME-only runtime.
 if [ ! -e /usr/lib/libgbm.so ] && [ -r /usr/lib/libgbm.so.1 ]; then
     libs=/run/rgds-boot/lib
     if mkdir -p "$libs" && ln -sf /usr/lib/libgbm.so.1 "$libs/libgbm.so"; then

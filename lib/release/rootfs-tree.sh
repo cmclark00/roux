@@ -27,6 +27,8 @@ STAGE_USER_DATA() {
 	python3 -I "$ROUX_ROOT/lib/image/userdata.py" fill "$2/init" "$3" "${ROUX_OUT_ROOT:-${MUOS_ROUX_OUT%/*}}"
 	[ -z "${ROUX_IMAGE_COOKBOOK:-}" ] ||
 		python3 -I "$ROUX_ROOT/lib/build/cookbook.py" "${ROUX_RECIPE_CACHE:-}" init "$ROUX_IMAGE_COOKBOOK" "$2/init" "$ROOTFS_PLATFORM"
+	# The RG DS installer restores muos.init.zip without a companion file list.
+	[ "$DEVICE_PACKAGE" != rg-ds ] || return 0
 	python3 -I "$ROUX_ROOT/lib/image/userdata.py" share "$2/init" "$3" "$3/share/archive/muos.init.list"
 }
 
@@ -78,6 +80,12 @@ INSTALL_DEVICE_TREE() {
 	rm -rf "$DEVICE_KEPT_PACK"
 	[ ! -d "$DEVICE_ROOT/pack" ] || mv "$DEVICE_ROOT/pack" "$DEVICE_KEPT_PACK"
 	python3 -I "$DEVICE_CONF_ROOT/lib/device/devicetree.py" install "$DEVICE_CONF_ROOT" "$MUOS_REPO_ROOT/internal" "$DEVICE_PACKAGE" "$DEVICE_ROOT" || return 1
+	# Device installation flattens device/<board> and replaces its controls.
+	if [ "$DEVICE_PACKAGE" = rg-ds ] && [ -d "$MOUNT_POINT/opt/muos/rgds-control" ]; then
+		mkdir -p "$DEVICE_ROOT/control"
+		cp -a "$MOUNT_POINT/opt/muos/rgds-control/." "$DEVICE_ROOT/control/" || return 1
+		rm -rf "$MOUNT_POINT/opt/muos/rgds-control"
+	fi
 	[ ! -d "$DEVICE_KEPT_PACK" ] || mv "$DEVICE_KEPT_PACK" "$DEVICE_ROOT/pack"
 	PRUNE_EMULATORS "$MOUNT_POINT/opt/muos/share" "$DEVICE_ROOT/config/board/name"
 }

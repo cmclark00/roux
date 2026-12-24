@@ -13,8 +13,7 @@ busybox=$(realpath "$2")
 logo=$(realpath "$3")
 [[ -f $stock && -f $busybox && -f $logo ]]
 file "$busybox" | grep -Eq 'ARM aarch64.*statically linked'
-mkdir -p "$root/workspace"
-tmp=$(mktemp -d "$root/workspace/boot.XXXXXXXX")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/rgds-boot.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 mkdir package

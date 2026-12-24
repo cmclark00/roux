@@ -1,0 +1,35 @@
+version = 8.4
+kind = target
+style = custom
+per_platform = yes
+strip = no
+sysroot = no
+
+[install]
+# Transitional input from the legacy full cookbook. Never import an installed
+# card, user-data partition or a preconfigured private image.
+kit="$ROUX_WORKSPACE/rgds"
+base="$kit/runtime"
+test -x "$base/usr/bin/gamma-rgds"
+test -x "$base/opt/muos/frontend/module/muxfrontend"
+test -f "$kit/kernel-modules/7.2.11/modules.dep"
+test -f "$kit/firmware/rtw88/rtw8821c_fw.bin"
+test -f "$kit/audio/S80pipewire.sh"
+test ! -e "$base/usr/share/rgds/nano105.tgz"
+test ! -e "$base/opt/muos/script/launch/ext-melonds-nano.sh"
+test ! -e "$base/var/lib/rgds-nano/session"
+mkdir -p "$PKG"
+cp -a --reflink=auto "$base/." "$PKG/"
+muos="$PKG/opt/muos"
+mkdir -p "$PKG/usr/share/alsa/ucm2" "$PKG/lib/firmware" "$PKG/lib/modules" "$PKG/var/lib/dbus"
+cp -a "$kit/audio/ucm2/." "$PKG/usr/share/alsa/ucm2/"
+cp -a "$kit/kernel-modules/." "$PKG/lib/modules/"
+cp -a "$kit/firmware/." "$PKG/lib/firmware/"
+install -m755 "$kit/audio/S80pipewire.sh" "$muos/script/init/S80pipewire.sh"
+install -m755 "$FILES/ext-gamma-rgds.sh" "$FILES/ext-dsperate.sh" "$muos/script/launch/"
+printf '204\n' >"$muos/config/settings/general/brightness"
+printf '0\n' >"$muos/config/settings/advanced/audio_ready"
+grep -q '^render:' "$PKG/etc/group" || printf 'render:x:108:pipewire\n' >>"$PKG/etc/group"
+grep -q '^clock:' "$PKG/etc/group" || printf 'clock:x:109:\n' >>"$PKG/etc/group"
+python3 "$FILES/controls.py" "$muos"
+python3 "$FILES/catalogue.py" "$PKG"

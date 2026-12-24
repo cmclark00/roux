@@ -1,0 +1,7 @@
+# Transitional image using the RG DS v8 runtime and SDK. See docs/RG-DS.md.
+[packages]
+rgds-runtime
+dsperate
+
+[image]
+rootfs_size = 6144
