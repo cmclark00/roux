@@ -1,0 +1,32 @@
+#!/bin/sh
+# Select the kernel's active power supplies before muOS loads its device variables.
+set -eu
+cfg=/opt/muos/device/config/battery
+dest=/run/rgds-boot/battery
+mkdir -p "$dest"
+cp -R "$cfg"/. "$dest/"
+bat=
+ac=
+for node in /sys/class/power_supply/*; do
+    [ -r "$node/type" ] || continue
+    if [ "$(cat "$node/type")" = Battery ]; then
+        [ -r "$node/capacity" ] && [ -r "$node/voltage_now" ] || continue
+        case "$node" in
+            */rk817*) bat=$node ;;
+            *) bat=${bat:-$node} ;;
+        esac
+    elif [ -r "$node/online" ]; then
+        case "$node" in
+            */rk817*) ac=$node ;;
+            *) ac=${ac:-$node} ;;
+        esac
+    fi
+done
+bat=${bat:-/sys/class/power_supply/rk817-battery}
+ac=${ac:-/sys/class/power_supply/rk817-charger}
+echo "$bat/capacity" >"$dest/capacity"
+echo "$bat/voltage_now" >"$dest/voltage"
+echo "$bat/health" >"$dest/health"
+echo "$ac/online" >"$dest/charger"
+mount --bind "$dest" "$cfg"
+echo "RG DS battery $bat, supply $ac"

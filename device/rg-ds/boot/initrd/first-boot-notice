@@ -1,0 +1,35 @@
+#!/bin/sh
+# The RG DS boot console is available before mustardOS takes over DRM.
+# Retain the stock disclaimer and its reading time on first boot.
+init=/opt/muos/script/init/async/S01init.sh
+hook='DEVICE_FACTORY_WARNING_START() { /opt/muos/frontend/module/muwarn & }'
+grep -Fqx "$(printf '\t')$hook" "$init" || exit 1
+dst=/dev/rgds-boot/S01init.sh
+sed 's@^\([[:space:]]*DEVICE_FACTORY_WARNING_START() {\) /opt/muos/frontend/module/muwarn \& }$@\1 :; }@' \
+    "$init" >"$dst" || exit 1
+grep -Fqx "$(printf '\t')DEVICE_FACTORY_WARNING_START() { :; }" "$dst" || exit 1
+chmod 755 "$dst" || exit 1
+display=/dev/tty1
+[ -c "$display" ] || display=/dev/console
+cat >"$display" <<'NOTICE' || exit 1
+
+MustardOS Disclaimer
+
+MustardOS is built with respect for developers, artists, and content
+creators. The system and tools provided are intended for use with
+legally obtained files only.
+
+MustardOS does not condone, support, or facilitate the use of
+unauthorised content in any form. Sourcing, distributing, or using
+such content is solely the responsibility of the user and is done
+against the spirit of this open source and free to use project.
+
+By installing and using MustardOS, you agree to respect the work of
+those who make the content we all enjoy.
+
+The installer will start after this notice.
+NOTICE
+sleep 28
+# Keep the stock hook active if the console presentation or the bind fails.
+mount --bind "$dst" "$init" || exit 1
+echo 'RG DS: Console disclaimer completed' >/dev/console

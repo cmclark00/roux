@@ -1,0 +1,26 @@
+#!/bin/sh
+real=/opt/muos/script/init/sysinit
+# Load the Mesa-compatible driver before udev probes the GPU in parallel.
+modprobe panfrost || echo 'RG DS: early Panfrost load failed, retrying during device setup'
+# The first image has the Mesa runtime under its SONAME only. SDL opens
+# libgbm.so by name, including after first-time setup has finished.
+if [ ! -e /usr/lib/libgbm.so ] && [ -r /usr/lib/libgbm.so.1 ]; then
+    libs=/run/rgds-boot/lib
+    if mkdir -p "$libs" && ln -sf /usr/lib/libgbm.so.1 "$libs/libgbm.so"; then
+        export LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+fi
+read -r factory </opt/muos/config/boot/factory_reset
+/bin/sh /dev/rgds-boot/battery || echo 'RG DS: using default battery paths'
+modprobe rtw88_8821cs || echo 'RG DS: wireless driver unavailable'
+[ "$factory" = 1 ] || exec "$real" "$@"
+/bin/sh /dev/rgds-boot/first-boot-notice || echo 'RG DS: using the graphical startup notice'
+# The display controller drives both DSI panels. The GPU has a separate DRM node.
+for connector in /sys/class/drm/card*-DSI-1; do
+    [ "$(cat "$connector/status" 2>/dev/null)" = connected ] || continue
+    card=${connector##*/card}
+    export SDL_KMSDRM_DEVICE_INDEX=${card%%-*}
+    export SDL_VIDEODRIVER=kmsdrm
+    break
+done
+exec "$real" "$@"

@@ -1,0 +1,52 @@
+#!/rgds-boot/busybox sh
+# Boot the original RG DS from the removable SD before starting mustardOS PID 1.
+b=/rgds-boot/busybox
+root=/rgds-boot/root
+boot=/rgds-boot/boot
+say() {
+    printf 'RG DS: %s\n' "$*"
+}
+stop() {
+    say "$1"
+    if [ -c /dev/tty1 ]; then printf 'RG DS: %s\n' "$*" >/dev/tty1; fi
+    while :; do "$b" sleep 60; done
+}
+"$b" mkdir -p /proc /sys /dev "$root" "$boot" || stop 'Cannot prepare early boot'
+"$b" mount -t devtmpfs dev /dev || [ -c /dev/console ] || stop 'Cannot mount devtmpfs'
+"$b" mount -t proc proc /proc || [ -r /proc/cmdline ] || stop 'Cannot mount proc'
+"$b" mount -t sysfs sysfs /sys || [ -d /sys/class ] || stop 'Cannot mount sysfs'
+model=$("$b" tr -d '\000' </proc/device-tree/model)
+[ "$model" = 'Anbernic RG DS' ] || stop "Unexpected board ($model)"
+say "Waiting for the mustardOS SD card"
+attempt=0
+while [ ! -b /dev/mmcblk1p2 ] && [ "$attempt" -lt 30 ]; do
+    "$b" sleep 1
+    attempt=$((attempt + 1))
+done
+read -r type </sys/class/block/mmcblk1/device/type
+[ "$type" = SD ] && [ -b /dev/mmcblk1p2 ] || stop 'Removable SD root partition missing'
+"$b" mount -t ext4 -o ro /dev/mmcblk1p2 "$root" || stop 'Cannot mount the SD root filesystem'
+read -r board <"$root/opt/muos/device/config/board/name"
+[ "$board" = rg-ds ] && [ -x "$root/init" ] || stop 'Missing RG DS mustardOS root or init'
+# The devtmpfs below moves with switch_root. Skip its second mount in this
+# boot's inittab while leaving the original root filesystem untouched.
+runtime=/dev/rgds-boot
+"$b" mkdir -p "$runtime" || stop 'Cannot prepare startup files'
+"$b" grep -qx '::sysinit:/bin/mount -t devtmpfs devtmpfs /dev' "$root/etc/inittab" &&
+    "$b" grep -qx '::sysinit:/opt/muos/script/init/sysinit' "$root/etc/inittab" ||
+    stop 'Unexpected mustardOS startup configuration'
+"$b" sed -e '\|^::sysinit:/bin/mount -t devtmpfs devtmpfs /dev$|d' \
+    -e 's|^::sysinit:/opt/muos/script/init/sysinit$|::sysinit:/bin/sh /dev/rgds-boot/sysinit|' \
+    "$root/etc/inittab" >"$runtime/inittab" || stop 'Cannot prepare inittab'
+"$b" cp /rgds-boot/sysinit /rgds-boot/battery /rgds-boot/first-boot-notice "$runtime/" ||
+    stop 'Cannot stage device setup'
+"$b" mount --bind "$runtime/inittab" "$root/etc/inittab" || stop 'Cannot bind startup configuration'
+if "$b" mount -t vfat -o ro /dev/mmcblk1p1 "$boot"; then
+    /rgds-boot/splash "$boot/bootlogo.bmp" || say "No compatible startup bitmap"
+    "$b" umount "$boot" || stop 'Cannot release the BOOT volume'
+fi
+say "Starting mustardOS from the SD card"
+"$b" mount --move /dev "$root/dev" || stop 'Cannot hand over the device filesystem'
+"$b" umount -l /sys || stop 'Cannot release sysfs'
+"$b" umount /proc || stop 'Cannot release proc'
+exec "$b" switch_root -c /dev/console "$root" /init
