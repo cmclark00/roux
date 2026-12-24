@@ -2,6 +2,9 @@
   <img src="docs/logo.png" alt="Roux" width="640">
 </p>
 
+**[Anbernic RG DS review guide](docs/RG-DS.md)** · Board support, local
+build inputs, companion patches and hardware test status.
+
 Roux builds MustardOS from source: every package, and a complete image for
 each supported device.
 
