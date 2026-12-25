@@ -1,0 +1,26 @@
+{
+  "systems": {
+    "Nintendo": {
+      "Nintendo DS": {
+        "catalogue": "Nintendo DS",
+        "lookup": 0,
+        "bios": [],
+        "default": "dsperate",
+        "friendly": [
+          "nintendods",
+          "nds",
+          "ds"
+        ],
+        "runtime": "external",
+        "external": {
+          "dsperate": {
+            "name": "DSperate",
+            "core": "ext-dsperate",
+            "launcher": "dsperate.sh",
+            "stage_overlay": 0
+          }
+        }
+      }
+    }
+  }
+}

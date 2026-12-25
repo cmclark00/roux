@@ -1,32 +1,34 @@
-# Emulator adapter review
+# Optional emulator adapters
 
-This branch adds two separate source trees on top of the RG DS hardware
-branch. Neither build runs automatically. Keep locally supplied components
-and outputs outside the repository. The base cookbook uses its existing
-DraStic installation.
+## Gamma DraStic
 
-## DraStic
+Use the [board guide](../../../docs/RG-DS.md) first. The standard cookbook
+has no dependency on Android. For a local Gamma image, supply the Linux
+r27d NDK via `ANDROID_NDK_HOME`, a checkout of RetroAchievements/rcheevos
+containing `1376722fa59c223a7e7e79edc978e1c5fb6f74aa` and these local inputs.
 
-The SDL host and Android JNI adapter share a protocol. Rebuild them together.
-The source here covers the dual-panel host, input, audio, scaling, menus and
-RetroAchievements integration. The adapter uses Gamma's FakeJNI sources
-from GammaOSNextDistribution-14 revision
-`f0e49ef952a528e636d578052953308240e1de3a`. The upstream license and notices
-are in `drastic/gamma-notices`. No DraStic binary is supplied.
+- `src/FakeJNI.cpp` and `src/FakeJNI.h` from GammaOSNextDistribution-14
+  revision `f0e49ef952a528e636d578052953308240e1de3a`. See `drastic/gamma-notices`.
+- `core/libdrastic_arm64.so` and `core/libdrastic_cpu.so` for the matching
+  version. Both checksums are verified.
+- Pristine `data/game_database.xml`, `data/config/LC_default.dat` and
+  `data/system/{drastic_bios_arm7,drastic_bios_arm9,nds_firmware_modified}.bin`.
+- Matching Android 8 ARM64 `sysroot/system/bin/linker64` and
+  `sysroot/system/lib64`. Only the libraries referenced by the adapter
+  and core are staged.
 
-Set `ANDROID_NDK_HOME` to the Linux r27d NDK. Provide the RG DS SDK from the
-[board guide](../../../docs/RG-DS.md), the folder containing FakeJNI.cpp
-and FakeJNI.h, and a checkout of RetroAchievements/rcheevos containing
-`1376722fa59c223a7e7e79edc978e1c5fb6f74aa`. Run from this folder.
+Run from the root of Roux. The NDK builds the JNI adapter outside the VM.
+Roux builds the matching Linux SDL host with its package sysroot.
 
 ```sh
-drastic/build.sh "$SDK" "$JNI" "$RCHEEVOS" "$OUT"
-drastic/test.sh "$SDK" "$ROOTFS" "$OUT" "$HOMEBREW"
+device/rg-ds/adapters/drastic/prepare.sh "$wk" "$INPUTS" "$RCHEEVOS"
+./roux image --cookbook rgds-gamma RG-DS
+./roux verify --cookbook rgds-gamma RG-DS
 ```
 
-The test uses QEMU, the local runtime and a local DS ROM. It isolates saves
-and account state. It checks simulated menu changes, scaling and notification
-settings. It cannot verify a live achievement unlock.
+After changes to the inputs, rerun preparation and rebuild `gamma-rgds`.
+The board smoke test exercises menu settings, scaling and notification
+selection with isolated saves. It does not contact RetroAchievements.
 
 ## Gamma melonDS-Nano 1.0.5
 

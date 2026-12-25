@@ -1,6 +1,13 @@
-# Transitional image using the RG DS v8 runtime and SDK. See docs/RG-DS.md.
+# The dual-panel frontend uses the pinned source in docs/RG-DS.md.
 [packages]
-rgds-runtime
+@base
+tool-utils
+internal
+rgds-frontend
+@emulator
+@application
+@libretro
+rgds-board
 dsperate
 
 [image]

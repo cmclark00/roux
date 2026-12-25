@@ -1,20 +1,17 @@
 #!/usr/bin/env bash
 # Prepare local files before invoking Roux. Never stage a flashed card as input.
 set -euo pipefail
-if (( $# != 4 )); then
-    echo "Usage: $0 WORKSPACE STOCK.img SYSTEM.sqfs STATIC-AARCH64-BUSYBOX" >&2
+if (( $# != 5 )); then
+    echo "Usage: $0 WORKSPACE STOCK.img SYSTEM.sqfs STATIC-AARCH64-BUSYBOX INTERNAL" >&2
     exit 2
 fi
 here=$(cd "$(dirname "$0")" && pwd)
-files=$here/../../packages/files/rgds-runtime
+files=$here/../../packages/files/rgds-board
 kit=$(realpath "$1")/rgds
-muos=$kit/runtime/opt/muos
-for path in runtime/usr/bin/gamma-rgds sysroot/usr/include/SDL2/SDL.h \
-    toolchain/bin/aarch64-roux-linux-gnu-gcc DSperate/.git; do
-    [[ -e $kit/$path ]] || { echo "Missing RG DS input: $kit/$path" >&2; exit 1; }
-done
-git -C "$kit/DSperate" cat-file -e '6e87946d10732cd6d56b6399bdf4d53029086b42^{commit}'
-"$here/boot/prepare.sh" "$2" "$4" "$muos/share/bootlogo/640x480/bootlogo.bmp"
+mkdir -p "$kit"
+logo=$5/share/bootlogo/640x480/bootlogo.bmp
+printf '%s  %s\n' 2126c8e23898ca27d0c7ce17454aedd69f6a8aafd5ae515f29394fd9b5b34bff "$logo" | sha256sum -c -
+"$here/boot/prepare.sh" "$2" "$4" "$logo"
 bash "$files/stage-modules.sh" "$kit" "$3"
-python3 "$files/stage_wifi.py" "$3" "$kit"
-bash "$files/stage-audio.sh" "$3" "$muos/script/init/S80pipewire.sh" "$kit/audio"
+python3 "$files/stage-graphics.py" "$(realpath "$here/../..")" "$3"
+bash "$files/stage-audio.sh" "$3" "$5/script/init/S80pipewire.sh" "$kit/audio"

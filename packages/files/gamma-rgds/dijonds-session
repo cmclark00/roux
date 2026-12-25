@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if (( $# != 4 )); then echo 'Expected ROM, control socket, screen descriptor and audio socket.' >&2; exit 2; fi
+bundle=/usr/lib/dijonds
+command=(env LD_LIBRARY_PATH="$bundle/runtime" "$bundle/probe")
+rom=$1
+[[ "$rom" = /* ]] || rom="./$rom"
+rom=$(realpath "$rom")
+data=${DIJON_GAME_DATA:-${XDG_DATA_HOME:-"$HOME/.local/share"}/dijonds/games}
+mkdir -p -- "$data"
+[[ "$data" = /* ]] || data="./$data"
+data=$(realpath "$data")
+# Scope saves to this ROM path, including its directory. Indexing a library
+# should not require reading the entirety of every cartridge.
+key=$(printf '%s' "$rom" | sha256sum)
+key=${key%% *}
+exec {lockfd}>"$data/$key.lock"
+if ! flock -n "$lockfd"; then echo "A session already owns this game's saves." >&2; exit 1; fi
+save="$data/$key"
+if [[ ! -d "$save" ]]; then
+    staging=$(mktemp -d "$data/.new.XXXXXXXX")
+    trap 'rm -rf -- "$staging"' EXIT
+    cp -R "$bundle/data/." "$staging"
+    mv -T -- "$staging" "$save"
+    trap - EXIT
+fi
+cd -- "$save"
+exec "${command[@]}" "$bundle/core" "$save" "$rom" --live "$2" "$3" "$4"

@@ -1,0 +1,15 @@
+# Requires separate local emulator inputs.
+[packages]
+@base
+tool-utils
+internal
+rgds-frontend
+@emulator
+@application
+@libretro
+rgds-board
+dsperate
+gamma-rgds
+
+[image]
+rootfs_size = 6144

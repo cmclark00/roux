@@ -1,0 +1,31 @@
+# Paired with the pre-SDL3 frontend revision in docs/RG-DS.md.
+version = repo
+kind = target
+style = custom
+per_platform = yes
+sysroot = no
+host_depends = host-ccache host-rsync
+repo = frontend
+depends = toolchain sdl2 sdl2-image sdl2-ttf sdl2-mixer harfbuzz freetype libpng jpeg-turbo zlib zstd curl openssl libdrm libglvnd libxcrypt vulkan-headers
+
+[build]
+test -f "$SRC/common/platform/rgds-panel.c"
+ROUX_FE_LIBS=$(find "$ROUX_SYSROOT/lib" "$ROUX_SYSROOT/usr/lib" -maxdepth 1 -name 'lib*.so.*' 2>/dev/null | sed 's|.*/||' | grep -E '\.so\.[0-9]+$' | LC_ALL=C sort | sha256sum | cut -d ' ' -f 1)
+ROUX_FE_MARK=$BLD/sysroot-libraries
+if [ "$(cat "$ROUX_FE_MARK" 2>/dev/null)" != "$ROUX_FE_LIBS" ]; then
+	mkdir -p "$SRC/bin"
+	find "$SRC/bin" -type f -exec sh -c 'head -c 4 "$1" | grep -q ELF && rm -f "$1"' _ {} \;
+	rm -f "$SRC/external/prefix/$ROUX_FRONTEND_DEVICE/.stamp-muadb" "$SRC/external/prefix/$ROUX_FRONTEND_DEVICE/.stamp-umtprd"
+fi
+(
+	unset CC CXX CPP AR AS LD NM RANLIB STRIP OBJCOPY OBJDUMP CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
+	cd "$SRC" && SYSROOT="$ROUX_SYSROOT" DEVICE="$ROUX_FRONTEND_DEVICE" BUILD=release DEBUG=1 XTOOL="$ROUX_OUT" XDIR=toolchain \
+		sh ./build.sh make -j"$ROUX_JOBS" CC="ccache $ROUX_TOOLCHAIN/bin/$ROUX_TARGET-gcc --sysroot=$ROUX_SYSROOT"
+)
+
+printf '%s\n' "$ROUX_FE_LIBS" >"$ROUX_FE_MARK"
+
+[install]
+test -x "$SRC/bin/module/muxfrontend"
+mkdir -p "$PKG/opt/muos/frontend"
+rsync -a --exclude='**/.gitkeep' "$SRC/bin/" "$PKG/opt/muos/frontend/"

@@ -1,18 +1,29 @@
 version = 4.6.0
+commit = 6e87946d10732cd6d56b6399bdf4d53029086b42
+url = https://codeload.github.com/beebono/DSperate/tar.gz/{commit}
+file = DSperate-{commit}.tar.gz
+sha256 = 542359f3fd4646e389ad14e1d57c869947b163067ac4b2784ad2df7f2e048a2c
 kind = target
-host_depends = host-cmake host-patch
-style = custom
+style = cmake
 per_platform = yes
-strip = no
+depends = toolchain sdl2
+host_depends = host-cmake host-ninja host-patch host-pkgconf
 sysroot = no
 
-[build]
-bash "$FILES/build.sh" "$ROUX_WORKSPACE/rgds" "$BLD" "$ROUX_JOBS"
+[options]
+-DDSPERATE_TUNE=-mtune=cortex-a55
+-DDSPERATE_TESTS=OFF
+-DDSPERATE_WAYLAND=OFF
+-DDSPERATE_CHEEVOS=ON
+-DDSPERATE_SDL=ON
+-DDSPERATE_HEADLESS=ON
+-DDSPERATE_JIT=ON
+-DDSPERATE_NEON=ON
+-DDSPERATE_NET=ON
 
 [install]
-sdk="$ROUX_WORKSPACE/rgds"
-install -Dm755 "$BLD/build/src/frontend/sdl/dsperate" "$PKG/usr/bin/dsperate"
-"$sdk/toolchain/bin/aarch64-roux-linux-gnu-strip" --strip-unneeded "$PKG/usr/bin/dsperate"
-install -Dm644 "$BLD/source/LICENSE" "$PKG/usr/share/licenses/dsperate/LICENSE"
-install -Dm644 "$BLD/source/src/core/bios/LICENSE.freebios" "$PKG/usr/share/licenses/dsperate/LICENSE.freebios"
-install -Dm644 "$BLD/source/README.md" "$PKG/usr/share/doc/dsperate/README.md"
+install -Dm755 "$OBJ/src/frontend/sdl/dsperate" "$PKG/usr/bin/dsperate"
+install -Dm644 "$SRC/LICENSE" "$PKG/usr/share/licenses/dsperate/LICENSE"
+install -Dm644 "$SRC/src/core/bios/LICENSE.freebios" "$PKG/usr/share/licenses/dsperate/LICENSE.freebios"
+install -Dm755 "$FILES/ext-dsperate.sh" "$PKG/opt/muos/script/launch/ext-dsperate.sh"
+install -Dm644 "$FILES/manifest.json" "$PKG/opt/muos/share/emulator/dsperate/manifest.json"

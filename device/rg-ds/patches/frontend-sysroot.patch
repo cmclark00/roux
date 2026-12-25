@@ -1,0 +1,7 @@
+diff --git a/mugl/build.sh b/mugl/build.sh
+index a649832..290c23d 100755
+--- a/mugl/build.sh
++++ b/mugl/build.sh
+@@ -52 +52 @@ python3 "$HERE/gen.py" "$SYS64/usr/include/GLES2/gl2.h" "$GEN" >/dev/null
+-"$CC64" -O2 -mcpu=cortex-a53 $WARN $HARDEN64 -fPIE -DGL_GLEXT_PROTOTYPES -I"$HERE" -I"$GEN" \
++"$CC64" --sysroot="$SYS64" -O2 -mcpu=cortex-a53 $WARN $HARDEN64 -fPIE -DGL_GLEXT_PROTOTYPES -I"$HERE" -I"$GEN" \

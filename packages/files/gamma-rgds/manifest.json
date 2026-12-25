@@ -1,0 +1,16 @@
+{
+  "systems": {
+    "Nintendo": {
+      "Nintendo DS": {
+        "external": {
+          "gamma-rgds": {
+            "name": "Gamma DraStic",
+            "core": "ext-gamma-rgds",
+            "launcher": "gamma-rgds.sh",
+            "stage_overlay": 0
+          }
+        }
+      }
+    }
+  }
+}

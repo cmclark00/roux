@@ -1,0 +1,20 @@
+version = 1
+kind = target
+style = custom
+per_platform = yes
+strip = no
+sysroot = no
+
+[install]
+board="$ROUX_WORKSPACE/rgds"
+test -s "$board/kernel-modules/7.2.11/modules.dep"
+test -s "$board/audio/S80pipewire.sh"
+muos="$PKG/opt/muos"
+mkdir -p "$PKG/usr/share/alsa/ucm2" "$PKG/lib/modules" "$PKG/var/lib/dbus"
+cp -a "$board/audio/ucm2/." "$PKG/usr/share/alsa/ucm2/"
+cp -a "$board/kernel-modules/." "$PKG/lib/modules/"
+install -Dm755 "$board/audio/S80pipewire.sh" "$muos/script/init/S80pipewire.sh"
+mkdir -p "$muos/config/settings/general" "$muos/config/settings/advanced"
+printf '204\n' >"$muos/config/settings/general/brightness"
+printf '0\n' >"$muos/config/settings/advanced/audio_ready"
+python3 "$FILES/controls.py" "$ROUX_REPO_ROOT/internal" "$muos/rgds-control"

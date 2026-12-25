@@ -1,10 +1,10 @@
 #!/bin/bash
 # Exercise DSperate on two emulated panels with isolated data and a local ROM.
 set -euo pipefail
-[[ $# -ge 3 && $# -le 4 ]] || { echo "Usage: $0 SDK ROOTFS ROM [PLAYER]"; exit 2; }
+[[ $# -ge 3 && $# -le 4 ]] || { echo "Usage: $0 AARCH64_OUTPUT ROOTFS ROM [PLAYER]"; exit 2; }
 out=$(realpath "$1")
 here=$(cd "$(dirname "$0")" && pwd)
-sys=$out/sysroot
+sys=$out/platform/rgds/sysroot/dsperate
 root=$(realpath "$2")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

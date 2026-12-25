@@ -1,12 +1,11 @@
 #!/bin/bash
 # Run both packaged ARM64 executables together, isolating saves and account state.
 set -euo pipefail
-[[ $# == 4 ]] || { echo "Usage: $0 SDK ROOTFS BINARIES HOMEBREW.nds" >&2; exit 2; }
+[[ $# == 3 ]] || { echo "Usage: $0 AARCH64_OUTPUT ROOTFS HOMEBREW.nds" >&2; exit 2; }
 out=$(realpath "$1")
-export BINARIES=$(realpath "$3")
-rom=$(realpath "$4")
+rom=$(realpath "$3")
 here=$(cd "$(dirname "$0")" && pwd)
-sys="$out/sysroot"
+sys="$out/platform/rgds/sysroot/gamma-rgds"
 export ROOTFS=$(realpath "$2")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -21,11 +20,11 @@ set -eu
 cd "$DATA"
 bundle="$ROOTFS/usr/lib/dijonds"
 exec qemu-aarch64 -cpu cortex-a55 -L "$ROOTFS" -E LD_LIBRARY_PATH=/usr/lib/dijonds/runtime \
-    "$BINARIES/probe" "$bundle/core" "$DATA" "$1" --live "$2" "$3" "$4"
+    "$bundle/probe" "$bundle/core" "$DATA" "$1" --live "$2" "$3" "$4"
 LAUNCH
 chmod +x "$DIJON_SESSION"
 timeout -k 2 60 qemu-aarch64 -cpu cortex-a55 -L "$ROOTFS" -E LD_PRELOAD="$work/displays.so" \
-    "$BINARIES/gamma-rgds" "$rom" >"$work/test.log" 2>&1 ||
+    "$ROOTFS/usr/bin/gamma-rgds" "$rom" >"$work/test.log" 2>&1 ||
     { tail -15 "$work/test.log"; exit 1; }
 grep -F 'Nano ARM64 preview passed' "$work/test.log"
 python3 - "$DATA/nano-v2.bin" <<'PY'

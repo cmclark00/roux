@@ -1,0 +1,31 @@
+version = 8
+kind = target
+style = custom
+per_platform = yes
+depends = toolchain sdl2 sdl2-ttf bash util-linux curl liberation
+strip = no
+sysroot = no
+
+[build]
+adapter="$ROUX_ROOT/device/rg-ds/adapters/drastic"
+src="$adapter/src"
+mkdir -p "$OBJ"
+$CXX $CXXFLAGS -DDIJON_NANO -std=c++17 -O2 -mtune=cortex-a55 -I"$src" -I"$ROUX_SYSROOT/usr/include/SDL2" \
+	"$adapter/gamma-player.cpp" "$src/session.cpp" "$src/session-audio.cpp" "$src/panels.cpp" \
+	$LDFLAGS -lSDL2_ttf -lSDL2 -lcurl -o "$OBJ/gamma-rgds"
+$STRIP --strip-unneeded "$OBJ/gamma-rgds"
+
+[install]
+bundle="$PKG/usr/lib/dijonds"
+licenses="$PKG/usr/share/licenses/gamma-rgds"
+mkdir -p "$bundle" "$licenses"
+tar -xf "$ROUX_WORKSPACE/rgds/gamma.tar" -C "$bundle" core data runtime probe
+tar -xf "$ROUX_WORKSPACE/rgds/gamma.tar" -C "$licenses" LICENSE-rcheevos
+cp "$ROUX_ROOT/device/rg-ds/adapters/drastic/gamma-notices/"* "$licenses/"
+install -Dm755 "$OBJ/gamma-rgds" "$PKG/usr/bin/gamma-rgds"
+install -Dm755 "$FILES/dijonds-session" "$PKG/usr/libexec/dijonds-session"
+install -Dm755 "$FILES/ext-gamma-rgds.sh" "$PKG/opt/muos/script/launch/ext-gamma-rgds.sh"
+install -Dm644 "$FILES/manifest.json" "$PKG/opt/muos/share/emulator/gamma-rgds/manifest.json"
+# The local cookbook selects Gamma without dropping the DSperate entry.
+install -Dd "$PKG/opt/muos/share/emulator/dsperate"
+sed 's/"default": "dsperate"/"default": "gamma-rgds"/' "$ROUX_ROOT/packages/files/dsperate/manifest.json" >"$PKG/opt/muos/share/emulator/dsperate/manifest.json"

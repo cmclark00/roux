@@ -1,124 +1,95 @@
-# Anbernic RG DS hardware review
+# Anbernic RG DS
 
-This branch targets the original RK3568 handheld with two 640×480 displays.
-Use the dedicated `rgds-full` cookbook. The device boots from a removable SD
-card. Boot image construction operates on regular files and never flashes a
-device.
+This port targets the original RK3568 handheld with two 640×480 displays.
+Roux builds a removable SD image from packages. No previous RG DS release,
+installed card, assembled root filesystem or emulator SDK is required.
 
-**Build status.** This is an integration port. The cookbook imports a clean
-pre-install system tree and cross SDK from the earlier RG DS build. It cannot
-yet bootstrap that runtime from a stock Roux checkout. Replacing the import
-with native recipes is the largest remaining build task. No ROMs, proprietary
-cores, Android libraries, credentials, stock firmware or flash images are in
-this change.
+| Cookbook | Nintendo DS default | Local emulator inputs |
+| --- | --- | --- |
+| `rgds-full` | DSperate | None |
+| `rgds-gamma` | Gamma DraStic | See the [adapter guide](../device/rg-ds/adapters/) |
 
-## What to review
+Both use the standard base, applications, emulator and libretro sets, with
+a dedicated dual-panel frontend. Both retain DSperate and the libretro
+melonDS cores. Gamma melonDS-Nano 1.0.5 returns to the menu on hardware
+and is excluded. The repository contains no local firmware, ROMs or private
+emulator libraries. Check redistribution rights before sharing images.
 
-- [Board and boot](../device/rg-ds/) uses the mainline Panfrost driver. The
-  early init checks the model, MMC card type, root partition and board
-  identity. It hands the mounted root to the normal mustardOS init. It reads
-  the existing BOOT bitmap, sends normal Linux messages to serial and keeps
-  fatal startup errors visible. The first installation retains the disclaimer.
-- [Companion patches](../device/rg-ds/patches/) are for separate repositories.
-  The frontend patch handles the second panel, menu latency, muinput and
-  controller identity. The internal patch handles removable-card checks, both
-  backlights, module setup, shutdown and the speaker path. Review these on
-  the matching revisions below. The imported runtime already has the patches.
-- [Runtime](../packages/files/rgds-runtime/) stages the RTL8821CS firmware,
-  RK817 audio profile, controls and DS launchers. SDL enumerates gamepad
-  buttons before volume keys. Start is 9 and L3/R3 are 11/12. DraStic uses
-  labels and DSperate uses SDL button positions. The board menu map stays
-  separate from the emulator database.
-- [DSperate](../packages/files/dsperate/) uses a pinned archive of a local
-  checkout. Its patch starts video before audio. It does not edit that checkout.
-- [Image assembly](../lib/release/rootfs-tree.sh) keeps the installer data in
-  one ZIP for this board. It restores the controller profiles after the
-  device-tree step has flattened the device folder.
-- Gamma DraStic is the DS default. Existing libretro melonDS entries remain.
-  The experimental Gamma melonDS-Nano build returned to the menu on hardware
-  after displaying the boot logo. It is excluded from this cookbook.
+## Build
 
-## Local inputs
+Start with [Roux setup](SETUP.md) on Linux. Use a dedicated workspace and
+companion checkouts. Set `ROUX_REPO_ROOT` to the parent of the three repos
+below and `ROUX_REPO_UPDATE=no` in `config/local.conf`. Set
+`ROUX_SELF_UPDATE=no` to keep the fork checked out. Keep the output and
+toolchain on one Linux filesystem for the sysroot hard links.
 
-Use Linux and a normal Roux setup as in [SETUP.md](SETUP.md). Keep the SDK,
-toolchain and output on the same Linux filesystem. The Roux VM needs real
-files or symlinks whose targets it mounts. In particular, avoid links to a
-host-only build tree. The default paths below assume the standard workspace.
-
-| Input | Matching version |
+| Repository | Revision |
 | --- | --- |
-| Legacy full RG DS runtime and SDK | Roux `aa302dbf85203dbc488041c969e3a21634b01cfa` with RG DS v8 changes |
 | [internal](https://github.com/MustardOS/internal) | `0b6c2ac0df632a9172beb849a88789b221e25868` |
 | [frontend](https://github.com/MustardOS/frontend) | `c715c8e5c1578d1a8fae3c0ee443963f73301e05` |
-| [DSperate](https://github.com/beebono/DSperate) | `6e87946d10732cd6d56b6399bdf4d53029086b42` |
-| ROCKNIX | RK3566 aarch64 Specific, 20261101, uncompressed image and its SYSTEM filesystem |
-| Early userspace | Static AArch64 BusyBox 1.38.0 with mount, switch_root, sh, grep, sed and core utilities |
+| [language](https://github.com/MustardOS/language) | `21aa844c1b9372e6b478c2e951607807fac4f169` |
 
-The host needs Bash, Python 3.11+, a static-capable AArch64 cross compiler,
-cpio, file, gdisk, mtools, xz and squashfs-tools. Set `RGDS_CC` to override
-`aarch64-linux-gnu-gcc`. Use a disposable checkout. Use only a clean build
-tree with no user data. The runtime includes separately licensed components.
-Check redistribution rights before sharing any resulting binary image.
+Supply the uncompressed ROCKNIX RK3566 aarch64 Specific 20261101 image
+and its SYSTEM SquashFS, plus a static AArch64 BusyBox 1.38.0 with mount,
+switch_root, sh, grep, sed and core utilities. The hardware preparation
+runs on the host before entering the Roux VM. Install Bash, Git, Python
+3.11+, curl, unzip, a static-capable AArch64 cross compiler, cpio, file, gdisk, mtools,
+xz, binutils and squashfs-tools. Set `RGDS_CC` to override
+`aarch64-linux-gnu-gcc`.
 
-To check the companion patches in separate clean checkouts at those commits,
-set `FRONTEND` and `INTERNAL` to their absolute paths and run from Roux.
-
-```sh
-git -C "$FRONTEND" apply --check "$PWD/device/rg-ds/patches/frontend.patch"
-git -C "$INTERNAL" apply --check "$PWD/device/rg-ds/patches/internal.patch"
-```
-
-Set `LEGACY` to the legacy build's `output/aarch64` folder. The commands
-below assume an empty workspace for this branch. Set `STOCK`, `SYSTEM` and
-`BUSYBOX` to the three local files above.
+Set `REPOS` to the configured repo parent. Set `STOCK`, `SYSTEM` and
+`BUSYBOX` to absolute filenames. Run from the root of this fork. Adjust
+`wk` if you changed `ROUX_WORKSPACE`. The companion helper checks the two
+patched revisions and applies the changes in place. On x86-64 Linux it also
+caches the pinned clang-format binary for the frontend. It can be run again.
 
 ```sh
 wk=$PWD/workspace
-kit=$wk/rgds
-mkdir -p "$kit" "$wk/output/aarch64"
-cp -a "$LEGACY/toolchain" "$wk/output/aarch64/"
-ln -s ../output/aarch64/toolchain "$kit/toolchain"
-cp -a "$LEGACY/platform/rgds/sysroot/gamma-rgds" "$kit/sysroot"
-cp -a "$LEGACY/platform/rgds/rootfs/rgds-full" "$kit/runtime"
-git clone https://github.com/beebono/DSperate.git "$kit/DSperate"
-device/rg-ds/prepare.sh "$wk" "$STOCK" "$SYSTEM" "$BUSYBOX"
+device/rg-ds/companions.sh "$REPOS"
+device/rg-ds/prepare.sh "$wk" "$STOCK" "$SYSTEM" "$BUSYBOX" "$REPOS/internal"
 ./roux check-devices
 ./roux image --cookbook rgds-full RG-DS
 ./roux verify --cookbook rgds-full RG-DS
 ```
 
-Preparation verifies the loader, kernel, device tree, SYSTEM and stock audio
-script. It regenerates the ignored base kit, boot package, modules, firmware
-and sound profile. After replacing external inputs, explicitly rebuild the
-`rgds-runtime` and `dsperate` packages with `./roux -p rgds rebuild PACKAGE`.
-Roux cannot infer changes to every file outside the recipes.
+The first build can take many hours. The normal build uses Roux's own
+cross compiler and package sysroots. The hardware step verifies the loader,
+kernel, device tree, SYSTEM, boot bitmap and audio script. It creates the
+ignored boot kit and vendor archive, plus modules and ALSA settings in
+`$wk/rgds`. If you change those inputs after a build, repeat preparation
+and run `./roux -p rgds rebuild rgds-board vendor`. Rebuild the matching
+package when changing external adapter inputs or companion source files.
 
-## Testing
+## Review and tests
 
-For a local ARM64 smoke test, set `ROOTFS` to the assembled tree, `ROM`
-to an independently supplied DS homebrew ROM and run as a regular user
-with qemu-user installed.
+- [Boot](../device/rg-ds/boot/) checks the model and removable storage,
+  displays the mustardOS bitmap, sends normal kernel messages to serial and
+  leaves fatal errors visible. The installer retains its first-run notice.
+- [Companion patches](../device/rg-ds/patches/) cover the second panel,
+  menu latency, input identity, backlights, module setup, shutdown and audio.
+  The pinned frontend uses its own build script and SDL2.
+- [Board files](../packages/files/rgds-board/) provide Panfrost, RTL8821CS
+  firmware, RK817 audio routing and controller profiles. SDL Start is 9 and
+  L3/R3 are 11/12. DraStic uses button labels and DSperate uses positions.
+- [DSperate](../packages/recipes/custom/dsperate.roux) is pinned by commit
+  and SHA-256. The startup patch initializes video before audio.
+- [Installation](../lib/release/rootfs-tree.sh) restores the controls after
+  flattening the device tree and uses a single installer ZIP.
 
-```sh
-device/rg-ds/tests/check.sh "$kit" "$ROOTFS" "$ROM"
-```
-
-An optional fourth argument supplies a separate DSperate executable for
-package testing. The tests exercise both SDL maps, verify the launcher and
-catalogue, and require frames on two simulated panels. Use the handheld to
-check screen order, touch, brightness, speaker and headphone routing, Wi-Fi,
-battery reporting and actual frame pacing. Live achievements need a separate
-test. A successful simulated launch covers none of those hardware checks.
-
-## Rebuilding the graphics layer
-
-The imported runtime already contains the matching Mesa libraries. For work
-on replacing that dependency, run the following from Roux to prepare the
-local Panfrost and GLVND overlay for the upstream vendor recipe.
+For a smoke test, set `ROOTFS` to the assembled package tree and `ROM`
+to your own DS homebrew file. Run as an unprivileged user with qemu-user.
 
 ```sh
-python3 packages/files/rgds-runtime/stage-graphics.py . "$SYSTEM"
+device/rg-ds/tests/check.sh "$wk/output/aarch64" "$ROOTFS" "$ROM"
 ```
 
-The generated vendor archive is ignored. The platform SDL2 patch gives
-KMSDRM connectors stable DSI names, with DSI-2 on top and DSI-1 below.
+This checks the installed launchers, catalogue, controls and simulated
+displays. Use the handheld to verify first installation, touch, panel
+order, speaker and headphone output, brightness, Wi-Fi, battery reporting
+and frame pacing. Test live achievements separately.
+
+For a trusted locally built raw image, run a second check with
+`sudo device/rg-ds/tests/image.sh "$IMAGE" rgds-full` (or `rgds-gamma`).
+This requires util-linux, gdisk, mtools, e2fsprogs, unzip and loop mount
+support. It compares the boot files with the prepared kit, checks the root
+partition and mounts it read-only to inspect the installer and board files.
