@@ -10,5 +10,11 @@ rgds-frontend
 rgds-board
 dsperate
 
+# This vitaQuake2 revision loads the three mission packs in the base core.
+[packages@rgds]
+-libretro-vitaquake2-rogue
+-libretro-vitaquake2-xatrix
+-libretro-vitaquake2-zaero
+
 [image]
 rootfs_size = 6144

@@ -40,8 +40,11 @@ xz, binutils and squashfs-tools. Set `RGDS_CC` to override
 Set `REPOS` to the configured repo parent. Set `STOCK`, `SYSTEM` and
 `BUSYBOX` to absolute filenames. Run from the root of this fork. Adjust
 `wk` if you changed `ROUX_WORKSPACE`. The companion helper checks the two
-patched revisions and applies the changes in place. On x86-64 Linux it also
-caches the pinned clang-format binary for the frontend. It can be run again.
+patched revisions and applies the changes in place. In a dedicated full
+internal checkout it uses Git sparse checkout to omit the two stock DraStic
+players and their launchers. This leaves one Nintendo DS system definition.
+On x86-64 Linux the helper also caches the pinned clang-format binary
+for the frontend. It can be run again.
 
 ```sh
 wk=$PWD/workspace
@@ -59,6 +62,16 @@ ignored boot kit and vendor archive, plus modules and ALSA settings in
 `$wk/rgds`. If you change those inputs after a build, repeat preparation
 and run `./roux -p rgds rebuild rgds-board vendor`. Rebuild the matching
 package when changing external adapter inputs or companion source files.
+
+For a clean build, start with a fresh clone and new companion checkouts.
+Point the workspace, source downloads, output and compiler cache at empty
+directories. Prepare the board and any local adapter inputs again. Confirm
+that the first host build reports zero packages ready. After a failure,
+repeat the image command in the same workspace to retain completed work
+from that run.
+
+The pinned vitaQuake2 source builds a single core for Quake II, Rogue,
+Xatrix and Zaero. Both RG DS cookbooks use this core for the mission packs.
 
 ## Review and tests
 

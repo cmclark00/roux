@@ -19,6 +19,8 @@ if [ "$(cat "$ROUX_FE_MARK" 2>/dev/null)" != "$ROUX_FE_LIBS" ]; then
 fi
 (
 	unset CC CXX CPP AR AS LD NM RANLIB STRIP OBJCOPY OBJDUMP CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
+	# Keep the vendored libarchive configure check inside the target sysroot.
+	export LZMA_PC_CFLAGS="-I$ROUX_SYSROOT/usr/include" LZMA_PC_LIBS="-llzma"
 	cd "$SRC" && SYSROOT="$ROUX_SYSROOT" DEVICE="$ROUX_FRONTEND_DEVICE" BUILD=release DEBUG=1 XTOOL="$ROUX_OUT" XDIR=toolchain \
 		sh ./build.sh make -j"$ROUX_JOBS" CC="ccache $ROUX_TOOLCHAIN/bin/$ROUX_TARGET-gcc --sysroot=$ROUX_SYSROOT"
 )

@@ -19,6 +19,26 @@ apply_patch() {
     git -C "$repos/${name%-sysroot}" apply "${options[@]}" "$@" "$here/patches/$name.patch"
 }
 
+# The stock standalone players ship a competing Nintendo DS system
+# definition. Keep this port's catalogue and launchers in the dedicated
+# internal checkout. Do not overwrite another project's sparse selection.
+internal=$repos/internal
+if [[ -d $internal/share/emulator/drastic-trngaje || -d $internal/share/emulator/drastic-legacy ]]; then
+    if [[ $(git -C "$internal" config --bool core.sparseCheckout || true) == true ]]; then
+        echo "Use a dedicated internal checkout without a custom sparse selection." >&2
+        exit 1
+    fi
+    git -C "$internal" sparse-checkout set --no-cone '/*' \
+        '!/share/emulator/drastic-trngaje/' '!/share/emulator/drastic-legacy/' \
+        '!/script/launch/ext-drastic.sh' '!/script/launch/ext-drastic-legacy.sh'
+fi
+for player in drastic-trngaje drastic-legacy; do
+    if [[ -e $internal/share/emulator/$player/manifest.json ]]; then
+        echo "Conflicting standalone player in internal: $player" >&2
+        exit 1
+    fi
+done
+
 pending=()
 for name in frontend frontend-sysroot internal; do
     if apply_patch "$name" --reverse --check 2>/dev/null; then

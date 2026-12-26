@@ -6,10 +6,13 @@ optimise = speed
 depends = toolchain sdl2 libglvnd libpng zlib freetype libsamplerate speexdsp
 
 [build]
+# The complete sysroot also provides libmd/md5.h and libzip/zip.h.
+# Prefer the core's own headers before flags supplied by pkg-config.
+ROUX_MP_SUB="$SRC/source/mupen64plus-core/subprojects"
 for ROUX_MP_PART in core ui-console audio-sdl input-sdl rsp-hle video-glide64mk2 video-rice; do
 	make -C "$SRC/source/mupen64plus-$ROUX_MP_PART/projects/unix" $ROUX_MAKE_J all \
-		CROSS_COMPILE="$ROUX_TARGET-" HOST_CPU="$ROUX_MESON_CPU_FAMILY" USE_GLES=1 NEW_DYNAREC=1 PIE=1 ACCURATE_FPU=1 VULKAN=0 \
-		OPTFLAGS="$CFLAGS" PKG_CONFIG=pkg-config APIDIR="$SRC/source/mupen64plus-core/src/api" \
+		CC="$CC" CXX="$CXX" CROSS_COMPILE="$ROUX_TARGET-" HOST_CPU="$ROUX_MESON_CPU_FAMILY" USE_GLES=1 NEW_DYNAREC=1 PIE=1 ACCURATE_FPU=1 VULKAN=0 \
+		OPTFLAGS="-I$ROUX_MP_SUB/md5 -I$ROUX_MP_SUB/minizip $CFLAGS" PKG_CONFIG=pkg-config APIDIR="$SRC/source/mupen64plus-core/src/api" \
 		SDL_CFLAGS="$(pkg-config --cflags sdl2)" SDL_LDLIBS="$(pkg-config --libs sdl2)" ||
 		ROUX_DIE "mupen64plus-$ROUX_MP_PART failed"
 done
