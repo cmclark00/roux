@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Build in a dedicated checkout without touching a card or system configuration.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+usage() {
+    cat <<'USAGE'
+Usage: ./build-rgds [full|gamma] [--fresh] [--check|--prepare] [--install-deps]
+  full      Standard mustardOS with DSperate (default)
+  gamma     Private build with Gamma DraStic and DSperate
+  --fresh   Require an empty build workspace. Never deletes previous work.
+  --check   Check host tools without downloading build inputs.
+  --prepare Prepare inputs and test the boot archive without building the image.
+  --install-deps  Install host tools with apt and sudo on Debian or Ubuntu.
+USAGE
+}
+fail() { echo "RG DS: $*" >&2; exit 1; }
+edition=
+action=build
+fresh=no
+install=no
+for arg in "$@"; do
+    case "$arg" in
+        full|gamma) [[ -z $edition ]] || fail 'Choose one edition'; edition=$arg ;;
+        --fresh) fresh=yes ;;
+        --check|--prepare) [[ $action == build ]] || fail 'Choose one action'; action=${arg#--} ;;
+        --install-deps) install=yes ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
+edition=${edition:-full}
+[[ $(uname -sm) == 'Linux x86_64' && $EUID -ne 0 ]] || fail 'Use an unprivileged x86-64 Linux account'
+[[ $PWD != *[[:space:]]* ]] || fail 'Use a checkout path without whitespace'
+export PATH="$PATH:/usr/sbin:/sbin"
+if [[ $install == yes ]]; then
+    command -v apt-get >/dev/null || fail 'Install the prerequisites in docs/RG-DS.md'
+    sudo apt-get update
+    sudo apt-get install -y git ca-certificates curl python3 build-essential gcc-aarch64-linux-gnu \
+        libc6-dev-arm64-cross binutils file flex bison libssl-dev gawk patch rsync \
+        cpio gdisk mtools squashfs-tools qemu-user bzip2 unzip zip xz-utils pigz util-linux
+fi
+missing=()
+for tool in git curl python3 cc make aarch64-linux-gnu-gcc readelf file awk patch rsync tar \
+            cpio sgdisk mcopy mformat mmd unsquashfs qemu-aarch64 bzip2 unzip zip xz pigz flock; do
+    command -v "$tool" >/dev/null || missing+=("$tool")
+done
+(( ! ${#missing[@]} )) || fail "Missing ${missing[*]}. Try --install-deps on Debian/Ubuntu."
+python3 -I -c 'import sys, bz2, lzma; sys.exit(sys.version_info < (3,11))' || fail 'Python 3.11+ with bz2 and lzma is required'
+dev=$PWD/device/rg-ds
+wk=$PWD/workspace
+inputs=$wk/rgds-inputs
+repos=$inputs/repos
+book=rgds-$edition
+[[ -z ${ROUX_VM_INSIDE:-} ]] || fail 'Start on the Linux host outside the Roux VM'
+[[ -x $dev/prepare.sh ]] || fail 'Use a Linux filesystem with executable permissions'
+if [[ $fresh == yes ]]; then
+    for path in workspace .state config/local.conf config/local sources output device/rg-ds/base \
+                device/rg-ds/files/package packages/files/vendor/rgds/overlay.tar.xz; do
+        if [[ -e $path || -L $path ]]; then
+            [[ -d $path && ! -L $path && -z $(find "$path" -mindepth 1 ! -type d -print -quit) ]] ||
+                fail "--fresh found existing files at $path. Use a new clone or omit --fresh to resume."
+        fi
+    done
+    echo 'Empty workspace verified before preparation'
+fi
+echo "RG DS $book at $(git rev-parse HEAD)"
+if [[ $action == check ]]; then exit 0; fi
+mkdir -p "$inputs" "$repos" "$wk/rgds-logs"
+exec 9>"$wk/.rgds.lock"
+flock -n 9 || fail "Another RG DS build is active in $wk"
+export ROUX_WORKSPACE=$wk ROUX_REPO_ROOT=$repos ROUX_SOURCES=$wk/sources
+export ROUX_OUT_ROOT=$wk/output ROUX_CCACHE_DIR=$wk/ccache CCACHE_DIR=$wk/ccache
+export ROUX_SELF_UPDATE=no ROUX_REPO_UPDATE=no ROUX_STARTUP_CHECK=no ROUX_KEEP_BUILDS=no
+export ROUX_TEST_DEVICE=RG-DS ROUX_IMAGE_COOKBOOK=$book
+export ROUX_JOBS=${ROUX_JOBS:-$(nproc)} ROUX_PARALLEL=${ROUX_PARALLEL:-3}
+export ROUX_CCACHE_SIZE=${ROUX_CCACHE_SIZE:-2G} ROUX_DISK_RESERVE_GIB=${ROUX_DISK_RESERVE_GIB:-4}
+log=$wk/rgds-logs/$book-$(date -u +%Y%m%dT%H%M%SZ).log
+echo "Log: $log"
+run() {
+    echo "Running $*"
+    "$@"
+}
+build() {
+    run "$dev/bootstrap.sh" "$edition" "$wk" "$inputs" "$repos"
+    run ./roux check-devices
+    if [[ $action == prepare ]]; then return; fi
+    run ./roux image --cookbook "$book" RG-DS
+    run ./roux verify --cookbook "$book" RG-DS
+    rootfs=$ROUX_OUT_ROOT/aarch64/platform/rgds/rootfs/$book
+    run "$dev/tests/handoff.sh" "$dev/files/package/rgds-boot.cpio" "$rootfs/etc/inittab"
+    cd "$wk/device"
+    prefix=Rgds-${edition^}
+    images=("${prefix}_RG-DS_"*.img)
+    (( ${#images[@]} == 1 )) && [[ -s ${images[0]} ]] || fail "Expected a single $book image in $PWD"
+    img=${images[0]}
+    pigz -p "$ROUX_JOBS" -5 -c "$img" >"$img.gz.part"
+    pigz -dc "$img.gz.part" | cmp - "$img"
+    mv "$img.gz.part" "$img.gz"
+    sha256sum "$img.gz" >"$img.gz.sha256"
+    sha256sum -c "$img.gz.sha256"
+    echo "Flashable image: $PWD/$img.gz"
+}
+build 2>&1 | tee "$log"

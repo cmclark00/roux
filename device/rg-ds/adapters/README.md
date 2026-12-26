@@ -2,7 +2,8 @@
 
 ## Gamma DraStic
 
-Use the [board guide](../../../docs/RG-DS.md) first. The standard cookbook
+For automated setup, use [build-rgds gamma](../../../docs/RG-DS.md#one-command-build).
+The remaining instructions cover manual preparation. The standard cookbook
 has no dependency on Android. For a local Gamma image, supply the Linux
 r27d NDK via `ANDROID_NDK_HOME`, a checkout of RetroAchievements/rcheevos
 containing `1376722fa59c223a7e7e79edc978e1c5fb6f74aa` and these local inputs.

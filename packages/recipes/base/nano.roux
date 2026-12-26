@@ -1,5 +1,6 @@
 version = 9.4
 url = https://www.nano-editor.org/dist/v9/nano-{version}.tar.xz
+mirror = https://ftp.gnu.org/gnu/nano/nano-{version}.tar.xz
 sha256 = f3b688f50d7458cd6cfcea1200a8dad7405fe92da7036200eb7ecf42480c99be
 depends = toolchain ncurses file
 

@@ -2,8 +2,10 @@
   <img src="docs/logo.png" alt="Roux" width="640">
 </p>
 
-**[Anbernic RG DS review guide](docs/RG-DS.md)** · Board support, local
-build inputs, companion patches and hardware test status.
+**[Build for the Anbernic RG DS](docs/RG-DS.md#one-command-build)**
+
+Run `./build-rgds full` for DSperate or `./build-rgds gamma` for a private
+Gamma DraStic image on the `rg-ds-native` branch.
 
 Roux builds MustardOS from source: every package, and a complete image for
 each supported device.
