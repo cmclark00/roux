@@ -6,6 +6,8 @@ style = libretro
 depends = toolchain sdl2
 sysroot = no
 makefile = Makefile.libretro
+# The default target clears the terminal and fails in headless builds.
+target = build-all
 outputs = emuscv_libretro.so
 
 [options]
