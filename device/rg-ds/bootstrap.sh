@@ -53,10 +53,12 @@ bb=$temp/busybox-1.38.0
     cd "$bb"
     opts=(ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-)
     make "${opts[@]}" defconfig >/dev/null
-    sed -i 's/^# CONFIG_STATIC is not set$/CONFIG_STATIC=y/' .config
+    # tc needs legacy CBQ headers and has no role in the initramfs.
+    sed -i -e 's/^# CONFIG_STATIC is not set$/CONFIG_STATIC=y/' \
+        -e 's/^CONFIG_TC=y$/# CONFIG_TC is not set/' .config
     make "${opts[@]}" oldconfig </dev/null >/dev/null
     make "${opts[@]}" -j"$ROUX_JOBS" >"$wk/rgds-logs/busybox.log" 2>&1 ||
-        { tail -30 "$wk/rgds-logs/busybox.log"; exit 1; }
+        { grep -m5 'error:' "$wk/rgds-logs/busybox.log" || tail -30 "$wk/rgds-logs/busybox.log"; exit 1; }
 )
 stock=ROCKNIX-RK3566.aarch64-20261101-Specific.img.gz
 download "$inputs/$stock" 0e0b73a0455b3ef7116af661ce785687fbec4f2f6bb1b99f785a2182f6976931 \
