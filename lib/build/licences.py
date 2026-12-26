@@ -38,7 +38,12 @@ def members(archive, named):
                 if not info.is_dir() and info.file_size <= LARGEST and (wanted(info.filename) or inside(info.filename) in named):
                     yield info.filename, handle.read(info)
         return
-    unpack = subprocess.Popen(["lzip", "-dc", archive], stdout=subprocess.PIPE) if archive.endswith(".lz") else None
+    # Roux's host Python can lack _bz2. The build VM supplies bzip2.
+    # Some upstream .bz2 downloads are gzip streams, so inspect the header.
+    with open(archive, "rb") as source:
+        magic = source.read(4)
+    decoder = "bzip2" if magic.startswith(b"BZh") else "lzip" if magic == b"LZIP" else None
+    unpack = subprocess.Popen([decoder, "-dc", archive], stdout=subprocess.PIPE) if decoder else None
     try:
         with tarfile.open(archive, "r|*") if not unpack else tarfile.open(fileobj=unpack.stdout, mode="r|") as handle:
             for info in handle:
