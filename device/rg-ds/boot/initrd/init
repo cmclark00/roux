@@ -32,12 +32,8 @@ read -r board <"$root/opt/muos/device/config/board/name"
 # boot's inittab while leaving the original root filesystem untouched.
 runtime=/dev/rgds-boot
 "$b" mkdir -p "$runtime" || stop 'Cannot prepare startup files'
-"$b" grep -qx '::sysinit:/bin/mount -t devtmpfs devtmpfs /dev' "$root/etc/inittab" &&
-    "$b" grep -qx '::sysinit:/opt/muos/script/init/sysinit' "$root/etc/inittab" ||
+"$b" sh /rgds-boot/prepare-inittab <"$root/etc/inittab" >"$runtime/inittab" ||
     stop 'Unexpected mustardOS startup configuration'
-"$b" sed -e '\|^::sysinit:/bin/mount -t devtmpfs devtmpfs /dev$|d' \
-    -e 's|^::sysinit:/opt/muos/script/init/sysinit$|::sysinit:/bin/sh /dev/rgds-boot/sysinit|' \
-    "$root/etc/inittab" >"$runtime/inittab" || stop 'Cannot prepare inittab'
 "$b" cp /rgds-boot/sysinit /rgds-boot/battery /rgds-boot/first-boot-notice "$runtime/" ||
     stop 'Cannot stage device setup'
 "$b" mount --bind "$runtime/inittab" "$root/etc/inittab" || stop 'Cannot bind startup configuration'

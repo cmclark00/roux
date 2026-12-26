@@ -1,0 +1,21 @@
+#!/bin/sh
+# The initramfs hands its mounted /dev to BusyBox init. Roux can prefix
+# the redundant mount with "null" to suppress its console output.
+mounted=0
+started=0
+while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+        '::sysinit:/bin/mount -t devtmpfs devtmpfs /dev'|'null::sysinit:/bin/mount -t devtmpfs devtmpfs /dev')
+            [ "$mounted" = 0 ] || exit 1
+            mounted=1
+            continue
+            ;;
+        '::sysinit:/opt/muos/script/init/sysinit')
+            [ "$mounted" = 1 ] && [ "$started" = 0 ] || exit 1
+            started=1
+            line='::sysinit:/bin/sh /dev/rgds-boot/sysinit'
+            ;;
+    esac
+    printf '%s\n' "$line" || exit 1
+done
+[ "$started" = 1 ]

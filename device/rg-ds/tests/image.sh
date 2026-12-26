@@ -33,6 +33,15 @@ grep -Fq "root=PARTUUID=$uuid " "$device/files/package/extlinux.conf"
 loop=$(losetup --find --show --read-only --offset "$offset" --sizelimit "$size" "$image")
 e2fsck -fn "$loop"
 mount -o ro,noload,nosuid,nodev,noexec "$loop" "$root"
+# Exercise the actual handoff rule with the image's inittab before flashing.
+kit=$device/files/package/rgds-boot.cpio
+for script in init prepare-inittab; do
+    cpio --quiet -i --to-stdout "rgds-boot/$script" <"$kit" | cmp - "$device/boot/initrd/$script"
+done
+sh "$device/boot/initrd/prepare-inittab" <"$root/etc/inittab" >"$work/inittab"
+[[ $(grep -Fxc '::sysinit:/bin/sh /dev/rgds-boot/sysinit' "$work/inittab") == 1 ]]
+if grep -Fq 'devtmpfs devtmpfs /dev' "$work/inittab"; then exit 1; fi
+test -f "$root/opt/muos/script/init/sysinit"
 opt=$root/opt/muos
 [[ $(cat "$opt/device/config/board/name") == rg-ds ]]
 [[ $(cat "$opt/config/settings/general/brightness") == 204 ]]
